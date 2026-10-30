@@ -1,48 +1,74 @@
 <template>
-  <div class="term-wrapper">
-    <div class="term-header">
-      <div class="header-text">{{ $tc('Output') }}</div>
-      <el-tag v-if="executionInfo.status" :type="statusType" effect="light" round>
-        {{ $tc(executionInfo.status.label) }}
-      </el-tag>
-      <div v-if="showToolBar" class="actions">
-        <div v-for="(item, index) in toolbar" :key="index" class="action-item">
-          <el-tooltip :content="item.tip" :show-after="500">
-            <el-button size="small" text :aria-label="item.tip" @click="item.callback()">
-              <svg-icon :icon-class="item.icon" />
-            </el-button>
-          </el-tooltip>
+  <div class="term-host">
+    <el-dialog
+      v-model="showExpanded"
+      :title="$t('Output')"
+      width="92vw"
+      top="5vh"
+      append-to-body
+      class="quick-job-output-dialog"
+      @opened="expandTerminal"
+      @close="expandedTarget = null"
+    >
+      <div ref="expandedContent" class="expanded-output-content" />
+    </el-dialog>
+    <Teleport :to="expandedTarget || 'body'" :disabled="!expandedTarget">
+      <div class="term-wrapper">
+        <div class="term-header">
+          <div class="header-text">{{ $tc('Output') }}</div>
+          <el-tag v-if="executionInfo.status" :type="statusType" effect="light" round>
+            {{ $tc(executionInfo.status.label) }}
+          </el-tag>
+          <div v-if="showToolBar" class="actions">
+            <el-tooltip v-if="!showExpanded" :content="$t('JobOutputExpand')" :show-after="500">
+              <el-button
+                size="small"
+                text
+                :aria-label="$t('JobOutputExpand')"
+                @click="showExpanded = true"
+              >
+                <el-icon><FullScreen /></el-icon>
+              </el-button>
+            </el-tooltip>
+            <div v-for="(item, index) in toolbar" :key="index" class="action-item">
+              <el-tooltip :content="item.tip" :show-after="500">
+                <el-button size="small" text :aria-label="item.tip" @click="item.callback()">
+                  <svg-icon :icon-class="item.icon" />
+                </el-button>
+              </el-tooltip>
+            </div>
+          </div>
+        </div>
+        <div v-if="executionInfo.status" class="execution-summary">
+          <el-button link @click="viewConfirmRunAssets">{{
+            $t('JobExecutionAssets', { count: selectAssets.length })
+          }}</el-button>
+          <span v-if="summary" class="status_success"
+            >{{ $tc('Success') }} <strong>{{ summary.success }}</strong></span
+          >
+          <span v-if="summary" class="status_danger"
+            >{{ $tc('Failed') }} <strong>{{ summary.failed }}</strong></span
+          >
+          <span v-if="executionInfo.summary?.unexecuted" class="status_warning">
+            {{ $tc('NotExecuted') }} <strong>{{ executionInfo.summary.unexecuted }}</strong>
+            <span v-if="executionInfo.summary.error_code === 'command_acl_rejected'"
+              >({{ $tc('CommandRejectedByACL') }})</span
+            >
+          </span>
+          <span class="execution-time"
+            >{{ $tc('TimeDelta') }} <strong>{{ executionInfo.timeCost }}s</strong></span
+          >
+        </div>
+        <div class="terminal-body">
+          <div ref="terminal" class="xterm" />
+          <div v-if="!executionInfo.status && !hasOutput" class="output-empty">
+            <el-icon><Monitor /></el-icon>
+            <span>{{ $t('JobOutputEmpty') }}</span>
+            <small>{{ $t('JobOutputHelp') }}</small>
+          </div>
         </div>
       </div>
-    </div>
-    <div v-if="executionInfo.status" class="execution-summary">
-      <el-button link @click="viewConfirmRunAssets">{{
-        $t('JobExecutionAssets', { count: selectAssets.length })
-      }}</el-button>
-      <span v-if="summary" class="status_success"
-        >{{ $tc('Success') }} <strong>{{ summary.success }}</strong></span
-      >
-      <span v-if="summary" class="status_danger"
-        >{{ $tc('Failed') }} <strong>{{ summary.failed }}</strong></span
-      >
-      <span v-if="executionInfo.summary?.unexecuted" class="status_warning">
-        {{ $tc('NotExecuted') }} <strong>{{ executionInfo.summary.unexecuted }}</strong>
-        <span v-if="executionInfo.summary.error_code === 'command_acl_rejected'"
-          >({{ $tc('CommandRejectedByACL') }})</span
-        >
-      </span>
-      <span class="execution-time"
-        >{{ $tc('TimeDelta') }} <strong>{{ executionInfo.timeCost }}s</strong></span
-      >
-    </div>
-    <div class="terminal-body">
-      <div ref="terminal" class="xterm" />
-      <div v-if="!executionInfo.status && !hasOutput" class="output-empty">
-        <el-icon><Monitor /></el-icon>
-        <span>{{ $t('JobOutputEmpty') }}</span>
-        <small>{{ $t('JobOutputHelp') }}</small>
-      </div>
-    </div>
+    </Teleport>
   </div>
 </template>
 
@@ -139,7 +165,9 @@ export default {
           }
         }
       ],
-      hasOutput: false
+      hasOutput: false,
+      showExpanded: false,
+      expandedTarget: null
     }
   },
   computed: {
@@ -179,6 +207,9 @@ export default {
     this.xterm.dispose()
   },
   methods: {
+    expandTerminal() {
+      this.expandedTarget = this.$refs.expandedContent
+    },
     reset: function () {
       this.xterm.reset()
     },
@@ -199,7 +230,13 @@ export default {
 </script>
 
 <style scoped lang="scss">
+.term-host,
+.expanded-output-content {
+  height: 100%;
+  min-height: 0;
+}
 .term-wrapper {
+  height: 100%;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -282,6 +319,15 @@ export default {
   }
   small {
     color: #94a3b8;
+  }
+}
+</style>
+
+<style lang="scss">
+.el-dialog.quick-job-output-dialog {
+  .el-dialog__body {
+    height: 75vh;
+    padding: 0;
   }
 }
 </style>
