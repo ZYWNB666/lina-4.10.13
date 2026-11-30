@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/root/.yarn/berry/cache,id=lina-yarn-cache \
     && yarn build:prod \
     && cp -r /data/lina /opt/lina
 
-# Luna v5.1.0: rebuild its source so selected-text Ctrl+C never sends an interrupt.
+# Luna v5.1.0: retain selected-text copy and add SSH broadcast/custom shortcuts.
 FROM node:24-bookworm-slim AS stage-luna
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1 \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
@@ -26,7 +26,9 @@ ADD --checksum=sha256:fadcd13c0006d3b0edae00d1415eeacfadb72d93f03848c60e1e01eb4f
 WORKDIR /data
 RUN tar -xzf /tmp/luna.tar.gz --strip-components=1 -C /data && rm /tmp/luna.tar.gz
 COPY utils/luna-selection-copy.patch /tmp/luna-selection-copy.patch
-RUN patch --batch --fuzz=0 -p1 < /tmp/luna-selection-copy.patch
+COPY utils/luna-input-enhancements.patch /tmp/luna-input-enhancements.patch
+RUN patch --batch --fuzz=0 -p1 < /tmp/luna-selection-copy.patch \
+    && patch --batch --fuzz=0 -p1 < /tmp/luna-input-enhancements.patch
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store,id=luna-pnpm-cache \
     pnpm --filter jumpserver-web... install --frozen-lockfile --config.node-linker=isolated --child-concurrency=2 \
     && pnpm --config.node-linker=isolated --filter jumpserver-web web:generate

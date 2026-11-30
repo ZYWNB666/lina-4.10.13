@@ -1,0 +1,3697 @@
+diff --git a/electron/src/desktop/main.ts b/electron/src/desktop/main.ts
+index 520550e..a67ef74 100644
+--- a/electron/src/desktop/main.ts
++++ b/electron/src/desktop/main.ts
+@@ -1,3 +1,11 @@
++import type { ShortcutOverrides } from "../../../ui/shared/shortcuts";
++import {
++  matchesShortcut,
++  normalizeShortcutOverrides,
++  shortcutAccelerator,
++  shortcutBindings,
++  shortcutDefinitions
++} from "../../../ui/shared/shortcuts";
+ import type { MenuItemConstructorOptions } from "electron";
+ import { createReadStream, constants as fsConstants } from "node:fs";
+ import { access, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+@@ -52,6 +60,10 @@ import { parseUrl, toFetchUrl } from "../shared/url";
+ import { createWebProxyManager } from "@jumpserver/web-proxy/manager";
+ import { resolveExecutablePath } from "./executable-path";
+ 
++let shortcutOverrides: ShortcutOverrides = {};
++const shortcutEnvironment = { mac: process.platform === "darwin", desktop: true };
++const shortcutRecorders = new WeakSet<Electron.WebContents>();
++
+ const electronDir = __dirname;
+ const appRoot = app.getAppPath();
+ const rendererUrl = process.env.JMS_ELECTRON_RENDERER_URL || "http://localhost:3000/luna/";
+@@ -519,19 +531,20 @@ function createWindow(label = "main", options: CreateWindowOptions = {}) {
+   const windowWebContents = win.webContents;
+   const windowWebContentsId = windowWebContents.id;
+ 
+-  windowWebContents.on("before-input-event", (event, input) => {
+-    const closeCurrentTab =
+-      input.type === "keyDown" &&
+-      !input.isAutoRepeat &&
+-      input.alt &&
+-      input.shift &&
+-      !input.control &&
+-      !input.meta &&
+-      (input.code === "KeyW" || input.key.toLowerCase() === "w");
+-    if (!closeCurrentTab) return;
+-
+-    event.preventDefault();
+-    emitDesktopEvent("desktop-menu-command", "close-current-tab", label);
++  windowWebContents.on("before-input-event", (_event, input) => {
++    const key = {
++      code: input.code,
++      ctrlKey: input.control,
++      metaKey: input.meta,
++      altKey: input.alt,
++      shiftKey: input.shift
++    };
++    const applicationShortcut = shortcutDefinitions.some(({ id }) =>
++      shortcutBindings(id, shortcutOverrides, shortcutEnvironment).some((binding) =>
++        matchesShortcut(key, binding, shortcutEnvironment.mac)
++      )
++    );
++    windowWebContents.setIgnoreMenuShortcuts(shortcutRecorders.has(windowWebContents) || applicationShortcut);
+   });
+ 
+   if (allowDevTools) {
+@@ -818,13 +831,13 @@ function buildMenu() {
+       submenu: [
+         {
+           label: labels.newLocalShell,
+-          accelerator: "CmdOrCtrl+T",
++          accelerator: shortcutAccelerator("newSession", shortcutOverrides, shortcutEnvironment),
+           click: () => sendMenuCommand("open-local-shell")
+         },
+         { type: "separator" },
+         {
+           label: labels.closeTab,
+-          accelerator: "CmdOrCtrl+W",
++          accelerator: shortcutAccelerator("closeTab", shortcutOverrides, shortcutEnvironment),
+           click: () => sendMenuCommand("close-current-tab")
+         }
+       ]
+@@ -846,7 +859,7 @@ function buildMenu() {
+       submenu: [
+         {
+           label: labels.focusMode,
+-          accelerator: "CmdOrCtrl+Shift+P",
++          accelerator: shortcutAccelerator("focus", shortcutOverrides, shortcutEnvironment),
+           click: () => sendMenuCommand("toggle-focus-mode")
+         },
+         { label: labels.leftPanel, click: () => sendMenuCommand("toggle-left-panel") },
+@@ -856,7 +869,7 @@ function buildMenu() {
+         { type: "separator" },
+         {
+           label: labels.fullscreen,
+-          accelerator: "CmdOrCtrl+Shift+F",
++          accelerator: shortcutAccelerator("fullscreen", shortcutOverrides, shortcutEnvironment),
+           click: () => sendMenuCommand("toggle-fullscreen-mode")
+         }
+       ]
+@@ -987,6 +1000,10 @@ async function handleStore(command, args) {
+   if (!store) throw new Error("Desktop store is not loaded");
+   if (command === "plugin:store|set") {
+     store.data[args.key] = args.value;
++    if (path.basename(store.path) === "user-setting.json" && args.key === "state") {
++      shortcutOverrides = normalizeShortcutOverrides(args.value?.shortcutOverrides);
++      buildMenu();
++    }
+     emitDesktopEvent("store://change", { resourceId: args.rid, key: args.key, value: args.value, exists: true });
+     return null;
+   }
+@@ -1133,6 +1150,17 @@ async function handleInvoke(event, request) {
+     return result.response === 0 ? "Ok" : "Cancel";
+   }
+ 
++  if (command === "set_shortcut_recording") {
++    if (args.enabled === true) shortcutRecorders.add(event.sender);
++    else shortcutRecorders.delete(event.sender);
++    event.sender.setIgnoreMenuShortcuts(args.enabled === true);
++    return null;
++  }
++  if (command === "open_new_session") {
++    sendMenuCommand("open-local-shell");
++    return null;
++  }
++
+   if (command === "plugin:notification|is_permission_granted") return Notification.isSupported();
+   if (command === "plugin:notification|notify") {
+     if (Notification.isSupported()) new Notification(args.options || args).show();
+@@ -1516,6 +1544,11 @@ app.whenReady().then(async () => {
+   const persistedSettings = await readFile(path.join(app.getPath("userData"), "user-setting.json"), "utf8").catch(
+     () => ""
+   );
++  try {
++    shortcutOverrides = normalizeShortcutOverrides(JSON.parse(persistedSettings).state?.shortcutOverrides);
++  } catch {
++    shortcutOverrides = {};
++  }
+   debugLogService.setEnabled(parsePersistedDebugLogEnabled(persistedSettings));
+   activateDebugLogService(debugLogService);
+   if (debugLogService.isEnabled) {
+diff --git a/i18n/locales/en.json b/i18n/locales/en.json
+index 86d43cc..beed0d0 100644
+--- a/i18n/locales/en.json
++++ b/i18n/locales/en.json
+@@ -2634,5 +2634,60 @@
+     "invalid-site": "The site URL is invalid. Enter an HTTP or HTTPS URL without credentials, a query, or a fragment.",
+     "invalid-client-version": "The running client version is invalid. Use a client built with its release version.",
+     "Continue": "Continue connecting"
++  },
++  "Shortcuts": {
++    "Title": "Keyboard shortcuts",
++    "Description": "Customize application shortcuts and avoid conflicts with remote sessions.",
++    "Search": "Search actions or shortcuts",
++    "ResetAll": "Restore all defaults",
++    "Hint": "Changes apply immediately on this device. Application shortcuts take priority in their scope. Browser and operating system shortcuts may be unavailable. Editor and remote-session keymaps are unchanged.",
++    "DesktopOnly": "Desktop only",
++    "Disabled": "Disabled",
++    "Change": "Change shortcut: {action}",
++    "Disable": "Disable shortcut: {action}",
++    "Restore": "Restore default: {action}",
++    "Reserved": "This combination is reserved by the system, browser, or editor. Choose another shortcut.",
++    "Conflict": "This combination is already assigned to “{action}”. Change or disable that shortcut first.",
++    "ModifierRequired": "Use Ctrl, Command, or Alt together with a key. Shift alone is not sufficient.",
++    "RecordHint": "Press a key combination, then save. Escape cancels. Tab moves between controls.",
++    "PressKeys": "Press a key combination",
++    "RecordingFailed": "Could not start recording. Close this dialog and try again.",
++    "NoResults": "No matching shortcuts",
++    "DigitTabs": "Switch sessions with number keys",
++    "DigitTabsHint": "{modifier}+1–8 selects a session; {modifier}+9 selects the last. Disabled while typing in a text field or editor.",
++    "ResetConfirm": "Restore all shortcuts and enable switching sessions with number keys?",
++    "Actions": {
++      "previousTab": "Previous session",
++      "nextTab": "Next session",
++      "closeTab": "Close current session",
++      "cloneTab": "Clone Connect",
++      "splitVertical": "Split vertically",
++      "splitHorizontal": "Split horizontally",
++      "focus": "Toggle focus mode",
++      "fullscreen": "Toggle fullscreen",
++      "rightPanel": "Toggle right panel",
++      "terminalAi": "Open terminal AI",
++      "terminalSearch": "Search terminal output",
++      "newSession": "New local terminal"
++    },
++    "Scopes": {
++      "workspace": "Workspace · when a session is active",
++      "application": "Application · outside settings and dialogs",
++      "terminal": "Terminal · when focused",
++      "client": "Client · main and asset windows"
++    }
++  },
++  "TerminalBroadcast": {
++    "EditTargets": "Manage broadcast targets",
++    "ApplyTargets": "Apply changes",
++    "Title": "Broadcast input",
++    "SelectTargets": "Select SSH sessions",
++    "Hint": "Keyboard input and paste in the source session are sent to the selected SSH sessions. Switching away, disconnecting or blocked input stops broadcasting. New connections are never added automatically.",
++    "NoTargets": "Connect another SSH session first.",
++    "Start": "Start broadcast",
++    "Active": "Source → {count}",
++    "Stop": "Stop broadcast",
++    "Stopped": "Broadcast stopped",
++    "StoppedHint": "A session is unavailable or input was blocked. Check each pane before resuming."
+   }
+ }
+diff --git a/i18n/locales/es.json b/i18n/locales/es.json
+index f010daa..2313f1e 100644
+--- a/i18n/locales/es.json
++++ b/i18n/locales/es.json
+@@ -2634,5 +2634,60 @@
+     "invalid-site": "URL del sitio inválida. Introduzca una URL HTTP o HTTPS sin credenciales, consulta ni fragmento.",
+     "invalid-client-version": "La versión del cliente es inválida. Use un cliente compilado con su versión de publicación.",
+     "Continue": "Continuar conexión"
++  },
++  "Shortcuts": {
++    "Title": "Atajos de teclado",
++    "Description": "Personaliza los atajos de la aplicación y evita conflictos con las sesiones remotas.",
++    "Search": "Buscar acciones o atajos",
++    "ResetAll": "Restaurar todos los valores predeterminados",
++    "Hint": "Los cambios se aplican de inmediato en este dispositivo. Los atajos de la aplicación tienen prioridad en su ámbito. Algunos atajos del navegador y del sistema operativo pueden no estar disponibles. Los mapas de teclas del editor y de las sesiones remotas no cambian.",
++    "DesktopOnly": "Solo en la aplicación de escritorio",
++    "Disabled": "Desactivado",
++    "Change": "Cambiar atajo: {action}",
++    "Disable": "Desactivar atajo: {action}",
++    "Restore": "Restaurar valor predeterminado: {action}",
++    "Reserved": "Esta combinación está reservada por el sistema, el navegador o el editor. Elige otro atajo.",
++    "Conflict": "Esta combinación ya está asignada a «{action}». Cambia o desactiva ese atajo primero.",
++    "ModifierRequired": "Usa Ctrl, Command o Alt junto con otra tecla. Mayús por sí sola no es suficiente.",
++    "RecordHint": "Pulsa una combinación de teclas y guarda. Esc cancela. Tab permite desplazarse entre los controles.",
++    "PressKeys": "Pulsa una combinación de teclas",
++    "RecordingFailed": "No se pudo iniciar la captura. Cierra este diálogo y vuelve a intentarlo.",
++    "NoResults": "No hay atajos coincidentes",
++    "DigitTabs": "Cambiar de sesión con las teclas numéricas",
++    "DigitTabsHint": "{modifier}+1–8 selecciona una sesión; {modifier}+9 selecciona la última. Se desactiva al escribir en un campo de texto o en el editor.",
++    "ResetConfirm": "¿Restaurar todos los atajos y activar el cambio de sesión con las teclas numéricas?",
++    "Actions": {
++      "previousTab": "Sesión anterior",
++      "nextTab": "Sesión siguiente",
++      "closeTab": "Cerrar sesión actual",
++      "cloneTab": "Clonar conexión",
++      "splitVertical": "Dividir verticalmente",
++      "splitHorizontal": "Dividir horizontalmente",
++      "focus": "Alternar modo de concentración",
++      "fullscreen": "Alternar pantalla completa",
++      "rightPanel": "Mostrar u ocultar panel derecho",
++      "terminalAi": "Abrir IA del terminal",
++      "terminalSearch": "Buscar en la salida del terminal",
++      "newSession": "Nuevo terminal local"
++    },
++    "Scopes": {
++      "workspace": "Espacio de trabajo · cuando hay una sesión activa",
++      "application": "Aplicación · fuera de los ajustes y diálogos",
++      "terminal": "Terminal · cuando tiene el foco",
++      "client": "Cliente · ventana principal y ventanas de activos"
++    }
++  },
++  "TerminalBroadcast": {
++    "EditTargets": "Gestionar destinos de difusión",
++    "ApplyTargets": "Aplicar cambios",
++    "Title": "Difundir entrada",
++    "SelectTargets": "Seleccionar sesiones SSH",
++    "Hint": "Keyboard input and paste in the source session are sent to the selected SSH sessions. Switching away, disconnecting or blocked input stops broadcasting. New connections are never added automatically.",
++    "NoTargets": "Connect another SSH session first.",
++    "Start": "Iniciar difusión",
++    "Active": "Origen → {count}",
++    "Stop": "Detener difusión",
++    "Stopped": "Difusión detenida",
++    "StoppedHint": "Una sesión no está disponible o se bloqueó la entrada. Revise cada panel antes de reanudar."
+   }
+ }
+diff --git a/i18n/locales/fr.json b/i18n/locales/fr.json
+index 908ac3c..d9ecfb0 100644
+--- a/i18n/locales/fr.json
++++ b/i18n/locales/fr.json
+@@ -2634,5 +2634,60 @@
+     "invalid-site": "URL du site invalide. Saisissez une URL HTTP ou HTTPS sans identifiants, paramètres ni fragment.",
+     "invalid-client-version": "La version du client est invalide. Utilisez un client compilé avec sa version de publication.",
+     "Continue": "Continuer la connexion"
++  },
++  "Shortcuts": {
++    "Title": "Raccourcis clavier",
++    "Description": "Personnalisez les raccourcis de l’application et évitez les conflits avec les sessions distantes.",
++    "Search": "Rechercher une action ou un raccourci",
++    "ResetAll": "Tout rétablir par défaut",
++    "Hint": "Les modifications prennent effet immédiatement sur cet appareil. Les raccourcis de l’application sont prioritaires dans leur contexte. Certains raccourcis du navigateur ou du système peuvent être indisponibles. Les raccourcis de l’éditeur et des sessions distantes restent inchangés.",
++    "DesktopOnly": "Application de bureau uniquement",
++    "Disabled": "Désactivé",
++    "Change": "Modifier le raccourci : {action}",
++    "Disable": "Désactiver le raccourci : {action}",
++    "Restore": "Rétablir par défaut : {action}",
++    "Reserved": "Cette combinaison est réservée par le système, le navigateur ou l’éditeur. Choisissez un autre raccourci.",
++    "Conflict": "Cette combinaison est déjà attribuée à « {action} ». Modifiez ou désactivez d’abord ce raccourci.",
++    "ModifierRequired": "Utilisez Ctrl, Command ou Alt avec une autre touche. Maj seul ne suffit pas.",
++    "RecordHint": "Appuyez sur une combinaison de touches, puis enregistrez. Échap annule. Tab passe d’un contrôle à l’autre.",
++    "PressKeys": "Appuyez sur une combinaison de touches",
++    "RecordingFailed": "Impossible de commencer la saisie. Fermez cette boîte de dialogue et réessayez.",
++    "NoResults": "Aucun raccourci correspondant",
++    "DigitTabs": "Changer de session avec les touches numériques",
++    "DigitTabsHint": "{modifier}+1–8 sélectionne une session ; {modifier}+9 sélectionne la dernière. Désactivé pendant la saisie dans un champ de texte ou l’éditeur.",
++    "ResetConfirm": "Rétablir tous les raccourcis par défaut et activer le changement de session avec les touches numériques ?",
++    "Actions": {
++      "previousTab": "Session précédente",
++      "nextTab": "Session suivante",
++      "closeTab": "Fermer la session actuelle",
++      "cloneTab": "Dupliquer la connexion",
++      "splitVertical": "Diviser verticalement",
++      "splitHorizontal": "Diviser horizontalement",
++      "focus": "Basculer le mode concentration",
++      "fullscreen": "Basculer le plein écran",
++      "rightPanel": "Afficher ou masquer le panneau droit",
++      "terminalAi": "Ouvrir l’IA du terminal",
++      "terminalSearch": "Rechercher dans la sortie du terminal",
++      "newSession": "Nouveau terminal local"
++    },
++    "Scopes": {
++      "workspace": "Espace de travail · lorsqu’une session est active",
++      "application": "Application · hors des paramètres et des boîtes de dialogue",
++      "terminal": "Terminal · lorsqu’il a le focus",
++      "client": "Client · fenêtre principale et fenêtres de ressources"
++    }
++  },
++  "TerminalBroadcast": {
++    "EditTargets": "Gérer les cibles de diffusion",
++    "ApplyTargets": "Appliquer les modifications",
++    "Title": "Diffuser la saisie",
++    "SelectTargets": "Sélectionner les sessions SSH",
++    "Hint": "Keyboard input and paste in the source session are sent to the selected SSH sessions. Switching away, disconnecting or blocked input stops broadcasting. New connections are never added automatically.",
++    "NoTargets": "Connect another SSH session first.",
++    "Start": "Démarrer la diffusion",
++    "Active": "Source → {count}",
++    "Stop": "Arrêter la diffusion",
++    "Stopped": "Diffusion arrêtée",
++    "StoppedHint": "Une session est indisponible ou la saisie a été bloquée. Vérifiez chaque volet avant de reprendre."
+   }
+ }
+diff --git a/i18n/locales/ja.json b/i18n/locales/ja.json
+index 69ef6ca..c3b16a1 100644
+--- a/i18n/locales/ja.json
++++ b/i18n/locales/ja.json
+@@ -2634,5 +2634,60 @@
+     "invalid-site": "サイト URL が無効です。認証情報、クエリ、フラグメントを含まない HTTP または HTTPS URL を入力してください。",
+     "invalid-client-version": "実行中のクライアントのバージョンが無効です。リリースバージョンを注入してビルドしたクライアントを使用してください。",
+     "Continue": "接続を続行"
++  },
++  "Shortcuts": {
++    "Title": "キーボードショートカット",
++    "Description": "アプリのショートカットをカスタマイズして、リモートセッションとの競合を避けます。",
++    "Search": "操作やショートカットを検索",
++    "ResetAll": "すべて既定に戻す",
++    "Hint": "変更はこのデバイスですぐに反映されます。アプリのショートカットは適用範囲内で優先されます。ブラウザーや OS のショートカットは使用できない場合があります。エディターとリモートセッションのキー設定は変更されません。",
++    "DesktopOnly": "デスクトップ版のみ",
++    "Disabled": "無効",
++    "Change": "ショートカットを変更：{action}",
++    "Disable": "ショートカットを無効化：{action}",
++    "Restore": "既定に戻す：{action}",
++    "Reserved": "この組み合わせはシステム、ブラウザー、またはエディターで予約されています。別のショートカットを選んでください。",
++    "Conflict": "この組み合わせは「{action}」に割り当てられています。先にそのショートカットを変更または無効化してください。",
++    "ModifierRequired": "Ctrl、Command、Alt のいずれかと他のキーを組み合わせてください。Shift だけでは設定できません。",
++    "RecordHint": "キーの組み合わせを押してから保存してください。Esc でキャンセル、Tab でコントロールを移動します。",
++    "PressKeys": "キーの組み合わせを押してください",
++    "RecordingFailed": "キー入力を開始できませんでした。このダイアログを閉じて、もう一度お試しください。",
++    "NoResults": "一致するショートカットはありません",
++    "DigitTabs": "数字キーでセッションを切り替える",
++    "DigitTabsHint": "{modifier}+1–8 でセッションを選択し、{modifier}+9 で最後のセッションを選択します。テキスト欄やエディターへの入力中は無効です。",
++    "ResetConfirm": "すべてのショートカットを既定に戻し、数字キーによるセッション切り替えを有効にしますか？",
++    "Actions": {
++      "previousTab": "前のセッション",
++      "nextTab": "次のセッション",
++      "closeTab": "現在のセッションを閉じる",
++      "cloneTab": "接続を複製",
++      "splitVertical": "左右に分割",
++      "splitHorizontal": "上下に分割",
++      "focus": "集中モードを切り替える",
++      "fullscreen": "全画面表示を切り替える",
++      "rightPanel": "右パネルの表示を切り替える",
++      "terminalAi": "ターミナル AI を開く",
++      "terminalSearch": "ターミナル出力を検索",
++      "newSession": "新しいローカルターミナル"
++    },
++    "Scopes": {
++      "workspace": "ワークスペース · セッションがアクティブなとき",
++      "application": "アプリ · 設定とダイアログ以外",
++      "terminal": "ターミナル · フォーカス時",
++      "client": "クライアント · メイン画面と資産ウィンドウ"
++    }
++  },
++  "TerminalBroadcast": {
++    "EditTargets": "一斉送信先を管理",
++    "ApplyTargets": "変更を適用",
++    "Title": "入力を一斉送信",
++    "SelectTargets": "SSH セッションを選択",
++    "Hint": "Keyboard input and paste in the source session are sent to the selected SSH sessions. Switching away, disconnecting or blocked input stops broadcasting. New connections are never added automatically.",
++    "NoTargets": "Connect another SSH session first.",
++    "Start": "一斉送信を開始",
++    "Active": "入力元 → {count}",
++    "Stop": "一斉送信を停止",
++    "Stopped": "一斉送信を停止しました",
++    "StoppedHint": "セッションが利用できないか、入力がブロックされました。各ペインを確認してから再開してください。"
+   }
+ }
+diff --git a/i18n/locales/ko.json b/i18n/locales/ko.json
+index c83b7c6..c15ade2 100644
+--- a/i18n/locales/ko.json
++++ b/i18n/locales/ko.json
+@@ -2634,5 +2634,60 @@
+     "invalid-site": "사이트 URL이 잘못되었습니다. 자격 증명, 쿼리 또는 프래그먼트가 없는 HTTP 또는 HTTPS URL을 입력하세요.",
+     "invalid-client-version": "실행 중인 클라이언트 버전이 잘못되었습니다. 릴리스 버전이 주입된 클라이언트를 사용하세요.",
+     "Continue": "연결 계속"
++  },
++  "Shortcuts": {
++    "Title": "키보드 단축키",
++    "Description": "앱 단축키를 사용자 지정하여 원격 세션과의 충돌을 방지합니다.",
++    "Search": "작업 또는 단축키 검색",
++    "ResetAll": "모두 기본값으로 복원",
++    "Hint": "변경 사항은 이 기기에 즉시 적용됩니다. 앱 단축키는 해당 범위에서 우선 적용됩니다. 브라우저 및 운영 체제 단축키는 사용할 수 없는 경우가 있습니다. 편집기와 원격 세션의 키 설정은 변경되지 않습니다.",
++    "DesktopOnly": "데스크톱 전용",
++    "Disabled": "사용 안 함",
++    "Change": "단축키 변경: {action}",
++    "Disable": "단축키 사용 안 함: {action}",
++    "Restore": "기본값 복원: {action}",
++    "Reserved": "시스템, 브라우저 또는 편집기에서 예약한 조합입니다. 다른 단축키를 선택하세요.",
++    "Conflict": "이 조합은 이미 “{action}”에 지정되어 있습니다. 먼저 해당 단축키를 변경하거나 비활성화하세요.",
++    "ModifierRequired": "Ctrl, Command 또는 Alt와 다른 키를 함께 사용하세요. Shift만으로는 설정할 수 없습니다.",
++    "RecordHint": "키 조합을 누른 다음 저장하세요. Esc로 취소하고 Tab으로 컨트롤 사이를 이동합니다.",
++    "PressKeys": "키 조합을 누르세요",
++    "RecordingFailed": "키 입력을 시작할 수 없습니다. 이 대화 상자를 닫고 다시 시도하세요.",
++    "NoResults": "일치하는 단축키가 없습니다",
++    "DigitTabs": "숫자 키로 세션 전환",
++    "DigitTabsHint": "{modifier}+1–8로 세션을 선택하고 {modifier}+9로 마지막 세션을 선택합니다. 텍스트 필드나 편집기에 입력할 때는 비활성화됩니다.",
++    "ResetConfirm": "모든 단축키를 기본값으로 복원하고 숫자 키로 세션 전환을 활성화할까요?",
++    "Actions": {
++      "previousTab": "이전 세션",
++      "nextTab": "다음 세션",
++      "closeTab": "현재 세션 닫기",
++      "cloneTab": "연결 복제",
++      "splitVertical": "세로로 분할",
++      "splitHorizontal": "가로로 분할",
++      "focus": "집중 모드 전환",
++      "fullscreen": "전체 화면 전환",
++      "rightPanel": "오른쪽 패널 표시 전환",
++      "terminalAi": "터미널 AI 열기",
++      "terminalSearch": "터미널 출력 검색",
++      "newSession": "새 로컬 터미널"
++    },
++    "Scopes": {
++      "workspace": "작업 공간 · 활성 세션이 있을 때",
++      "application": "앱 · 설정 및 대화 상자 외부",
++      "terminal": "터미널 · 포커스 상태일 때",
++      "client": "클라이언트 · 기본 창 및 자산 창"
++    }
++  },
++  "TerminalBroadcast": {
++    "EditTargets": "일괄 전송 대상 관리",
++    "ApplyTargets": "변경 사항 적용",
++    "Title": "입력 일괄 전송",
++    "SelectTargets": "SSH 세션 선택",
++    "Hint": "Keyboard input and paste in the source session are sent to the selected SSH sessions. Switching away, disconnecting or blocked input stops broadcasting. New connections are never added automatically.",
++    "NoTargets": "Connect another SSH session first.",
++    "Start": "일괄 전송 시작",
++    "Active": "원본 → {count}",
++    "Stop": "일괄 전송 중지",
++    "Stopped": "일괄 전송 중지됨",
++    "StoppedHint": "세션을 사용할 수 없거나 입력이 차단되었습니다. 각 창을 확인한 후 다시 시작하세요."
+   }
+ }
+diff --git a/i18n/locales/pt_br.json b/i18n/locales/pt_br.json
+index 48e3193..4448ce6 100644
+--- a/i18n/locales/pt_br.json
++++ b/i18n/locales/pt_br.json
+@@ -2634,5 +2634,60 @@
+     "invalid-site": "URL do site inválida. Insira uma URL HTTP ou HTTPS sem credenciais, consulta ou fragmento.",
+     "invalid-client-version": "A versão do cliente é inválida. Use um cliente compilado com sua versão de lançamento.",
+     "Continue": "Continuar conexão"
++  },
++  "Shortcuts": {
++    "Title": "Atalhos de teclado",
++    "Description": "Personalize os atalhos do aplicativo e evite conflitos com sessões remotas.",
++    "Search": "Pesquisar ações ou atalhos",
++    "ResetAll": "Restaurar todos os padrões",
++    "Hint": "As alterações são aplicadas imediatamente neste dispositivo. Os atalhos do aplicativo têm prioridade em seu contexto. Atalhos do navegador e do sistema operacional podem não estar disponíveis. Os mapas de teclas do editor e das sessões remotas não são alterados.",
++    "DesktopOnly": "Somente no aplicativo de desktop",
++    "Disabled": "Desativado",
++    "Change": "Alterar atalho: {action}",
++    "Disable": "Desativar atalho: {action}",
++    "Restore": "Restaurar padrão: {action}",
++    "Reserved": "Esta combinação é reservada pelo sistema, navegador ou editor. Escolha outro atalho.",
++    "Conflict": "Esta combinação já está atribuída a “{action}”. Altere ou desative esse atalho primeiro.",
++    "ModifierRequired": "Use Ctrl, Command ou Alt junto com outra tecla. Shift sozinho não é suficiente.",
++    "RecordHint": "Pressione uma combinação de teclas e salve. Esc cancela. Tab alterna entre os controles.",
++    "PressKeys": "Pressione uma combinação de teclas",
++    "RecordingFailed": "Não foi possível iniciar a captura. Feche esta caixa de diálogo e tente novamente.",
++    "NoResults": "Nenhum atalho correspondente",
++    "DigitTabs": "Alternar sessões com teclas numéricas",
++    "DigitTabsHint": "{modifier}+1–8 seleciona uma sessão; {modifier}+9 seleciona a última. Desativado ao digitar em um campo de texto ou no editor.",
++    "ResetConfirm": "Restaurar todos os atalhos e ativar a alternância de sessões com teclas numéricas?",
++    "Actions": {
++      "previousTab": "Sessão anterior",
++      "nextTab": "Próxima sessão",
++      "closeTab": "Fechar sessão atual",
++      "cloneTab": "Clonar conexão",
++      "splitVertical": "Dividir verticalmente",
++      "splitHorizontal": "Dividir horizontalmente",
++      "focus": "Alternar modo de foco",
++      "fullscreen": "Alternar tela cheia",
++      "rightPanel": "Mostrar ou ocultar painel direito",
++      "terminalAi": "Abrir IA do terminal",
++      "terminalSearch": "Pesquisar na saída do terminal",
++      "newSession": "Novo terminal local"
++    },
++    "Scopes": {
++      "workspace": "Área de trabalho · quando há uma sessão ativa",
++      "application": "Aplicativo · fora das configurações e caixas de diálogo",
++      "terminal": "Terminal · quando está em foco",
++      "client": "Cliente · janela principal e janelas de ativos"
++    }
++  },
++  "TerminalBroadcast": {
++    "EditTargets": "Gerenciar destinos da transmissão",
++    "ApplyTargets": "Aplicar alterações",
++    "Title": "Transmitir entrada",
++    "SelectTargets": "Selecionar sessões SSH",
++    "Hint": "Keyboard input and paste in the source session are sent to the selected SSH sessions. Switching away, disconnecting or blocked input stops broadcasting. New connections are never added automatically.",
++    "NoTargets": "Connect another SSH session first.",
++    "Start": "Iniciar transmissão",
++    "Active": "Origem → {count}",
++    "Stop": "Parar transmissão",
++    "Stopped": "Transmissão interrompida",
++    "StoppedHint": "Uma sessão está indisponível ou a entrada foi bloqueada. Verifique cada painel antes de retomar."
+   }
+ }
+diff --git a/i18n/locales/ru.json b/i18n/locales/ru.json
+index fd7f6e3..0ce5d6d 100644
+--- a/i18n/locales/ru.json
++++ b/i18n/locales/ru.json
+@@ -2634,5 +2634,60 @@
+     "invalid-site": "Неверный URL сайта. Введите HTTP или HTTPS URL без учётных данных, запроса и фрагмента.",
+     "invalid-client-version": "Неверная версия запущенного клиента. Используйте клиент, собранный с версией выпуска.",
+     "Continue": "Продолжить подключение"
++  },
++  "Shortcuts": {
++    "Title": "Сочетания клавиш",
++    "Description": "Настройте сочетания клавиш приложения, чтобы избежать конфликтов с удалёнными сеансами.",
++    "Search": "Поиск действий или сочетаний клавиш",
++    "ResetAll": "Восстановить все настройки по умолчанию",
++    "Hint": "Изменения сразу применяются на этом устройстве. Сочетания клавиш приложения имеют приоритет в своей области действия. Некоторые сочетания браузера и операционной системы могут быть недоступны. Раскладки клавиш редактора и удалённых сеансов не меняются.",
++    "DesktopOnly": "Только в настольном приложении",
++    "Disabled": "Отключено",
++    "Change": "Изменить сочетание: {action}",
++    "Disable": "Отключить сочетание: {action}",
++    "Restore": "Восстановить по умолчанию: {action}",
++    "Reserved": "Это сочетание зарезервировано системой, браузером или редактором. Выберите другое сочетание.",
++    "Conflict": "Это сочетание уже назначено действию «{action}». Сначала измените или отключите его.",
++    "ModifierRequired": "Используйте Ctrl, Command или Alt вместе с другой клавишей. Одного Shift недостаточно.",
++    "RecordHint": "Нажмите сочетание клавиш, затем сохраните. Esc отменяет ввод. Tab перемещает фокус между элементами.",
++    "PressKeys": "Нажмите сочетание клавиш",
++    "RecordingFailed": "Не удалось начать ввод. Закройте это окно и повторите попытку.",
++    "NoResults": "Подходящие сочетания не найдены",
++    "DigitTabs": "Переключать сеансы цифровыми клавишами",
++    "DigitTabsHint": "{modifier}+1–8 выбирает сеанс; {modifier}+9 выбирает последний. Отключено при вводе в текстовом поле или редакторе.",
++    "ResetConfirm": "Восстановить все сочетания и включить переключение сеансов цифровыми клавишами?",
++    "Actions": {
++      "previousTab": "Предыдущий сеанс",
++      "nextTab": "Следующий сеанс",
++      "closeTab": "Закрыть текущий сеанс",
++      "cloneTab": "Дублировать подключение",
++      "splitVertical": "Разделить по вертикали",
++      "splitHorizontal": "Разделить по горизонтали",
++      "focus": "Переключить режим фокусировки",
++      "fullscreen": "Переключить полноэкранный режим",
++      "rightPanel": "Показать или скрыть правую панель",
++      "terminalAi": "Открыть ИИ терминала",
++      "terminalSearch": "Поиск по выводу терминала",
++      "newSession": "Новый локальный терминал"
++    },
++    "Scopes": {
++      "workspace": "Рабочая область · при активном сеансе",
++      "application": "Приложение · вне настроек и диалоговых окон",
++      "terminal": "Терминал · когда он в фокусе",
++      "client": "Клиент · главное окно и окна ресурсов"
++    }
++  },
++  "TerminalBroadcast": {
++    "EditTargets": "Управление целями трансляции",
++    "ApplyTargets": "Применить изменения",
++    "Title": "Трансляция ввода",
++    "SelectTargets": "Выберите сеансы SSH",
++    "Hint": "Keyboard input and paste in the source session are sent to the selected SSH sessions. Switching away, disconnecting or blocked input stops broadcasting. New connections are never added automatically.",
++    "NoTargets": "Connect another SSH session first.",
++    "Start": "Начать трансляцию",
++    "Active": "Источник → {count}",
++    "Stop": "Остановить трансляцию",
++    "Stopped": "Трансляция остановлена",
++    "StoppedHint": "Сеанс недоступен или ввод заблокирован. Проверьте каждую панель перед возобновлением."
+   }
+ }
+diff --git a/i18n/locales/vi.json b/i18n/locales/vi.json
+index 22e1e84..9814891 100644
+--- a/i18n/locales/vi.json
++++ b/i18n/locales/vi.json
+@@ -2634,5 +2634,60 @@
+     "invalid-site": "URL của trang không hợp lệ. Nhập URL HTTP hoặc HTTPS không có thông tin đăng nhập, truy vấn hoặc phân đoạn.",
+     "invalid-client-version": "Phiên bản máy khách đang chạy không hợp lệ. Dùng máy khách được xây dựng với phiên bản phát hành.",
+     "Continue": "Tiếp tục kết nối"
++  },
++  "Shortcuts": {
++    "Title": "Phím tắt",
++    "Description": "Tùy chỉnh phím tắt của ứng dụng để tránh xung đột với các phiên từ xa.",
++    "Search": "Tìm thao tác hoặc phím tắt",
++    "ResetAll": "Khôi phục tất cả mặc định",
++    "Hint": "Thay đổi có hiệu lực ngay trên thiết bị này. Phím tắt của ứng dụng được ưu tiên trong phạm vi tương ứng. Một số phím tắt của trình duyệt và hệ điều hành có thể không khả dụng. Cấu hình phím của trình soạn thảo và phiên từ xa không thay đổi.",
++    "DesktopOnly": "Chỉ dành cho ứng dụng máy tính",
++    "Disabled": "Đã tắt",
++    "Change": "Đổi phím tắt: {action}",
++    "Disable": "Tắt phím tắt: {action}",
++    "Restore": "Khôi phục mặc định: {action}",
++    "Reserved": "Tổ hợp này được hệ thống, trình duyệt hoặc trình soạn thảo dành riêng. Hãy chọn phím tắt khác.",
++    "Conflict": "Tổ hợp này đã được gán cho “{action}”. Hãy đổi hoặc tắt phím tắt đó trước.",
++    "ModifierRequired": "Dùng Ctrl, Command hoặc Alt cùng với một phím khác. Chỉ dùng Shift là chưa đủ.",
++    "RecordHint": "Nhấn tổ hợp phím rồi lưu. Esc để hủy. Tab để chuyển giữa các điều khiển.",
++    "PressKeys": "Nhấn một tổ hợp phím",
++    "RecordingFailed": "Không thể bắt đầu ghi nhận phím. Hãy đóng hộp thoại này và thử lại.",
++    "NoResults": "Không có phím tắt phù hợp",
++    "DigitTabs": "Chuyển phiên bằng phím số",
++    "DigitTabsHint": "{modifier}+1–8 chọn một phiên; {modifier}+9 chọn phiên cuối cùng. Không hoạt động khi nhập trong ô văn bản hoặc trình soạn thảo.",
++    "ResetConfirm": "Khôi phục tất cả phím tắt và bật chuyển phiên bằng phím số?",
++    "Actions": {
++      "previousTab": "Phiên trước",
++      "nextTab": "Phiên tiếp theo",
++      "closeTab": "Đóng phiên hiện tại",
++      "cloneTab": "Nhân bản kết nối",
++      "splitVertical": "Chia dọc",
++      "splitHorizontal": "Chia ngang",
++      "focus": "Chuyển chế độ tập trung",
++      "fullscreen": "Chuyển chế độ toàn màn hình",
++      "rightPanel": "Hiện hoặc ẩn bảng bên phải",
++      "terminalAi": "Mở AI của terminal",
++      "terminalSearch": "Tìm kiếm trong đầu ra của terminal",
++      "newSession": "Terminal cục bộ mới"
++    },
++    "Scopes": {
++      "workspace": "Không gian làm việc · khi có phiên đang hoạt động",
++      "application": "Ứng dụng · ngoài phần cài đặt và hộp thoại",
++      "terminal": "Terminal · khi đang được lấy nét",
++      "client": "Ứng dụng khách · cửa sổ chính và cửa sổ tài sản"
++    }
++  },
++  "TerminalBroadcast": {
++    "EditTargets": "Quản lý đích phát đồng thời",
++    "ApplyTargets": "Áp dụng thay đổi",
++    "Title": "Phát đồng thời đầu vào",
++    "SelectTargets": "Chọn phiên SSH",
++    "Hint": "Keyboard input and paste in the source session are sent to the selected SSH sessions. Switching away, disconnecting or blocked input stops broadcasting. New connections are never added automatically.",
++    "NoTargets": "Connect another SSH session first.",
++    "Start": "Bắt đầu phát",
++    "Active": "Nguồn → {count}",
++    "Stop": "Dừng phát",
++    "Stopped": "Đã dừng phát",
++    "StoppedHint": "Một phiên không khả dụng hoặc đầu vào bị chặn. Kiểm tra từng khung trước khi tiếp tục."
+   }
+ }
+diff --git a/i18n/locales/zh.json b/i18n/locales/zh.json
+index 7083096..ae270f4 100644
+--- a/i18n/locales/zh.json
++++ b/i18n/locales/zh.json
+@@ -2634,5 +2634,60 @@
+     "invalid-site": "站点地址无效，请输入不含凭据、查询参数或片段的 HTTP 或 HTTPS 地址。",
+     "invalid-client-version": "运行中的客户端版本无效，请使用已注入发布版本的客户端。",
+     "Continue": "继续连接"
++  },
++  "Shortcuts": {
++    "Title": "快捷键",
++    "Description": "自定义应用快捷键，避开与远程会话的按键冲突。",
++    "Search": "搜索操作或快捷键",
++    "ResetAll": "恢复全部默认",
++    "Hint": "修改在当前设备立即生效，应用快捷键在对应范围内优先响应。部分组合可能被浏览器或操作系统占用。编辑器和远程会话自身的键位保持原有行为。",
++    "DesktopOnly": "仅桌面端",
++    "Disabled": "已禁用",
++    "Change": "修改快捷键：{action}",
++    "Disable": "禁用快捷键：{action}",
++    "Restore": "恢复默认：{action}",
++    "Reserved": "此组合由系统、浏览器或编辑器保留，请选择其他快捷键。",
++    "Conflict": "此组合已分配给“{action}”，请先修改或禁用该快捷键。",
++    "ModifierRequired": "请使用 Ctrl、Command 或 Alt 搭配其他按键，不能只使用 Shift。",
++    "RecordHint": "按下组合键后保存。Esc 取消，Tab 切换控件。",
++    "PressKeys": "请按下组合键",
++    "RecordingFailed": "无法开始录入，请关闭对话框后重试。",
++    "NoResults": "没有匹配的快捷键",
++    "DigitTabs": "数字键切换会话",
++    "DigitTabsHint": "{modifier}+1–8 选择会话，{modifier}+9 选择最后一个。在文本框或编辑器内输入时不生效。",
++    "ResetConfirm": "恢复全部快捷键，并启用数字键切换会话？",
++    "Actions": {
++      "previousTab": "上一个会话",
++      "nextTab": "下一个会话",
++      "closeTab": "关闭当前会话",
++      "cloneTab": "复制窗口",
++      "splitVertical": "垂直分屏",
++      "splitHorizontal": "水平分屏",
++      "focus": "切换专注模式",
++      "fullscreen": "切换全屏",
++      "rightPanel": "显示或隐藏右侧面板",
++      "terminalAi": "打开终端 AI",
++      "terminalSearch": "查找终端输出",
++      "newSession": "新建本地终端"
++    },
++    "Scopes": {
++      "workspace": "工作区 · 有活动会话时",
++      "application": "应用 · 设置和对话框以外",
++      "terminal": "终端 · 聚焦时",
++      "client": "客户端 · 主窗口和资产窗口"
++    }
++  },
++  "TerminalBroadcast": {
++    "EditTargets": "管理广播目标",
++    "ApplyTargets": "应用更改",
++    "Title": "广播输入",
++    "SelectTargets": "选择 SSH 会话",
++    "Hint": "当前主控会话的键盘输入和粘贴会同步发送到所选 SSH 会话。切换主控、断线或输入受限时停止广播；新连接不会自动加入。",
++    "NoTargets": "请先连接其他 SSH 会话。",
++    "Start": "开始广播",
++    "Active": "主控 → {count}",
++    "Stop": "停止广播",
++    "Stopped": "广播已停止",
++    "StoppedHint": "某个会话不可用或输入被阻止，请检查各窗口状态后重新开启。"
+   }
+ }
+diff --git a/i18n/locales/zh_hant.json b/i18n/locales/zh_hant.json
+index 7e24610..a179659 100644
+--- a/i18n/locales/zh_hant.json
++++ b/i18n/locales/zh_hant.json
+@@ -2634,5 +2634,60 @@
+     "invalid-site": "站點位址無效，請輸入不含憑據、查詢參數或片段的 HTTP 或 HTTPS 位址。",
+     "invalid-client-version": "執行中的客戶端版本無效，請使用已注入發行版本的客戶端。",
+     "Continue": "繼續連線"
++  },
++  "Shortcuts": {
++    "Title": "快速鍵",
++    "Description": "自訂應用程式快速鍵，避開與遠端工作階段的按鍵衝突。",
++    "Search": "搜尋操作或快速鍵",
++    "ResetAll": "還原全部預設",
++    "Hint": "變更在目前裝置立即生效，應用程式快速鍵在對應範圍內優先回應。部分組合可能被瀏覽器或作業系統佔用。編輯器和遠端工作階段自身的按鍵配置保持原有行為。",
++    "DesktopOnly": "僅桌面版",
++    "Disabled": "已停用",
++    "Change": "修改快速鍵：{action}",
++    "Disable": "停用快速鍵：{action}",
++    "Restore": "還原預設：{action}",
++    "Reserved": "此組合由系統、瀏覽器或編輯器保留，請選擇其他快速鍵。",
++    "Conflict": "此組合已指派給「{action}」，請先修改或停用該快速鍵。",
++    "ModifierRequired": "請使用 Ctrl、Command 或 Alt 搭配其他按鍵，不能只使用 Shift。",
++    "RecordHint": "按下組合鍵後儲存。Esc 取消，Tab 切換控制項。",
++    "PressKeys": "請按下組合鍵",
++    "RecordingFailed": "無法開始錄入，請關閉對話框後重試。",
++    "NoResults": "沒有符合的快速鍵",
++    "DigitTabs": "數字鍵切換工作階段",
++    "DigitTabsHint": "{modifier}+1–8 選擇工作階段，{modifier}+9 選擇最後一個。在文字框或編輯器內輸入時不生效。",
++    "ResetConfirm": "還原全部快速鍵，並啟用數字鍵切換工作階段？",
++    "Actions": {
++      "previousTab": "上一個工作階段",
++      "nextTab": "下一個工作階段",
++      "closeTab": "關閉目前工作階段",
++      "cloneTab": "複製視窗",
++      "splitVertical": "垂直分屏",
++      "splitHorizontal": "水平分屏",
++      "focus": "切換專注模式",
++      "fullscreen": "切換全螢幕",
++      "rightPanel": "顯示或隱藏右側面板",
++      "terminalAi": "開啟終端機 AI",
++      "terminalSearch": "搜尋終端機輸出",
++      "newSession": "新增本機終端機"
++    },
++    "Scopes": {
++      "workspace": "工作區 · 有作用中工作階段時",
++      "application": "應用程式 · 設定和對話框以外",
++      "terminal": "終端機 · 聚焦時",
++      "client": "用戶端 · 主視窗及資產視窗"
++    }
++  },
++  "TerminalBroadcast": {
++    "EditTargets": "管理廣播目標",
++    "ApplyTargets": "套用變更",
++    "Title": "廣播輸入",
++    "SelectTargets": "選擇 SSH 工作階段",
++    "Hint": "当前主控会话的键盘输入和粘贴会同步发送到所选 SSH 会话。切换主控、断线或输入受限时停止广播；新连接不会自动加入。",
++    "NoTargets": "请先连接其他 SSH 会话。",
++    "Start": "開始廣播",
++    "Active": "主控 → {count}",
++    "Stop": "停止廣播",
++    "Stopped": "廣播已停止",
++    "StoppedHint": "某個工作階段無法使用或輸入遭阻止，請檢查各視窗狀態後重新開啟。"
+   }
+ }
+diff --git a/ui/components/Header/DesktopTitleBar.vue b/ui/components/Header/DesktopTitleBar.vue
+index 44b1504..2f89bab 100644
+--- a/ui/components/Header/DesktopTitleBar.vue
++++ b/ui/components/Header/DesktopTitleBar.vue
+@@ -14,6 +14,7 @@ const props = withDefaults(
+ );
+ 
+ const { t } = useI18n();
++const shortcuts = useAppShortcuts();
+ const { isLoading, isMacOS } = usePlatform();
+ const { openSettings } = useSettingsWindow();
+ const {
+@@ -116,7 +117,7 @@ const menuGroups = computed<Array<{ label: string; items: DropdownMenuItem[] }>>
+       {
+         label: t("TabMenu.FocusCurrent"),
+         type: "checkbox",
+-        kbds: ["ctrl", "shift", "p"],
++        kbds: shortcuts.kbds("focus"),
+         checked: focusMode.value,
+         disabled: !activeTabId.value,
+         onSelect: toggleFocusMode
+@@ -149,7 +150,7 @@ const menuGroups = computed<Array<{ label: string; items: DropdownMenuItem[] }>>
+       {
+         label: t("DesktopMenu.Fullscreen"),
+         type: "checkbox",
+-        kbds: ["ctrl", "shift", "f"],
++        kbds: shortcuts.kbds("fullscreen"),
+         checked: workspaceFullscreen.value,
+         disabled: !activeTabId.value,
+         onSelect: toggleFullscreenMode
+diff --git a/ui/components/Settings/settingsPanel.vue b/ui/components/Settings/settingsPanel.vue
+index 06c1b53..1f1ce05 100644
+--- a/ui/components/Settings/settingsPanel.vue
++++ b/ui/components/Settings/settingsPanel.vue
+@@ -61,6 +61,15 @@ const sectionDefs = computed(() => {
+       desktopOnly: true,
+       authenticatedOnly: false
+     },
++    {
++      key: "shortcuts" as const,
++      label: t("Shortcuts.Title"),
++      description: t("Shortcuts.Description"),
++      icon: "i-lucide-keyboard",
++      routeName: "setting-shortcuts",
++      desktopOnly: false,
++      authenticatedOnly: false
++    },
+     {
+       key: "about" as const,
+       label: t("Common.About"),
+diff --git a/ui/components/Workspace/tabHeader.test.ts b/ui/components/Workspace/tabHeader.test.ts
+index 95dbc49..8720f46 100644
+--- a/ui/components/Workspace/tabHeader.test.ts
++++ b/ui/components/Workspace/tabHeader.test.ts
+@@ -38,6 +38,7 @@ it.skipIf(typeof document === "undefined").each([false, true])(
+       storeToRefs: (store: unknown) => store,
+       useI18n: () => ({ t: (key: string) => key }),
+       useToast: () => ({ add: vi.fn() }),
++      useAppShortcuts: () => ({ kbds: () => [], sessionDigitShortcuts: Vue.ref(true), blocked: () => false }),
+       useRuntimeConfig: () => ({ app: { baseURL: "/" } }),
+       usePlatform: () => ({ isMacOS: Vue.ref(false) }),
+       useSettingsWindow: () => ({ open: Vue.ref(false) }),
+diff --git a/ui/components/Workspace/tabHeader.vue b/ui/components/Workspace/tabHeader.vue
+index 9b88ffe..d038a91 100644
+--- a/ui/components/Workspace/tabHeader.vue
++++ b/ui/components/Workspace/tabHeader.vue
+@@ -10,13 +10,13 @@ import { resolveAssetIconFromFields } from "~/utils/assetIcon";
+ const props = withDefaults(defineProps<{ standalone?: boolean }>(), { standalone: false });
+ 
+ const { t } = useI18n();
++const shortcuts = useAppShortcuts();
+ const toast = useToast();
+ watch(sessionGroupSaveError, (error) => {
+   if (error) toast.add({ title: t(error), color: "error" });
+ });
+ const appBaseURL = useRuntimeConfig().app.baseURL;
+ const { isMacOS } = usePlatform();
+-const { open: settingsOpen } = useSettingsWindow();
+ const userInfoStore = useUserInfoStore();
+ const { loggedIn } = storeToRefs(userInfoStore);
+ const showAddSession = computed(() => !props.standalone && (loggedIn.value || isDesktopRuntime()));
+@@ -30,7 +30,6 @@ const {
+   renameTabGroup,
+   toggleTabGroup,
+   ungroupTabs,
+-  activateAdjacentSession,
+   canSplitWorkspace,
+   draggedTabId,
+   enterFocusMode,
+@@ -363,7 +362,7 @@ const contextMenuItems = computed<DropdownMenuItem[]>(() => {
+       tabMenuItem(
+         {
+           label: t("TabMenu.FullscreenCurrent"),
+-          kbds: ["meta", "shift", "F"],
++          kbds: shortcuts.kbds("fullscreen"),
+           onSelect: () => {
+             hideContextMenu();
+             void enterFullscreenMode(tab.id);
+@@ -403,7 +402,7 @@ const contextMenuItems = computed<DropdownMenuItem[]>(() => {
+       tabMenuItem(
+         {
+           label: t("TabMenu.CloseCurrent"),
+-          kbds: ["alt", "shift", "W"],
++          kbds: shortcuts.kbds("closeTab"),
+           onSelect: () => {
+             hideContextMenu();
+             void closeTab(tab);
+@@ -418,7 +417,7 @@ const contextMenuItems = computed<DropdownMenuItem[]>(() => {
+     tabMenuItem(
+       {
+         label: t("TabMenu.FocusCurrent"),
+-        kbds: ["meta", "shift", "P"],
++        kbds: shortcuts.kbds("focus"),
+         onSelect: () => {
+           hideContextMenu();
+           enterFocusMode(tab.id);
+@@ -429,7 +428,7 @@ const contextMenuItems = computed<DropdownMenuItem[]>(() => {
+     tabMenuItem(
+       {
+         label: t("TabMenu.FullscreenCurrent"),
+-        kbds: ["meta", "shift", "F"],
++        kbds: shortcuts.kbds("fullscreen"),
+         onSelect: () => {
+           hideContextMenu();
+           void enterFullscreenMode(tab.id);
+@@ -527,7 +526,7 @@ const contextMenuItems = computed<DropdownMenuItem[]>(() => {
+     tabMenuItem(
+       {
+         label: t("TabMenu.CloseCurrent"),
+-        kbds: ["alt", "shift", "W"],
++        kbds: shortcuts.kbds("closeTab"),
+         onSelect: () => {
+           hideContextMenu();
+           void closeTab(tab);
+@@ -585,7 +584,7 @@ const tabMenuItems = computed(
+       {
+         label: t("TabMenu.CloseCurrent"),
+         icon: "i-lucide-x",
+-        kbds: ["alt", "shift", "W"],
++        kbds: shortcuts.kbds("closeTab"),
+         ui: { itemLeadingIcon: "size-4 w-4 shrink-0 text-[var(--app-muted)]" },
+         disabled: !activeTab.value,
+         onSelect: () => {
+@@ -659,11 +658,6 @@ function selectTab(id: string) {
+   nextTick(scrollActiveTabIntoView);
+ }
+ 
+-function switchTab(direction: "previous" | "next") {
+-  activateAdjacentSession(direction);
+-  nextTick(scrollActiveTabIntoView);
+-}
+-
+ function isTypingIntoEditable(event: KeyboardEvent) {
+   const target = event.target;
+   if (!(target instanceof HTMLElement)) return false;
+@@ -676,20 +670,13 @@ function isTypingIntoEditable(event: KeyboardEvent) {
+   );
+ }
+ 
+-function getTabIndexFromDigitShortcut(event: KeyboardEvent) {
+-  const match = event.code.match(/^(?:Digit|Numpad)([1-9])$/);
+-  if (!match) return -1;
+-
+-  if (!usesPrimaryTabModifier(event)) return -1;
+-
+-  const digit = Number(match[1]);
+-  if (!digit) return -1;
+-
+-  return digit === 9 ? tabs.value.length - 1 : digit - 1;
+-}
+-
+ function syncShortcutHintsVisibility(event: KeyboardEvent) {
+-  showShortcutHints.value = tabs.value.length >= 2 && !isTypingIntoEditable(event) && usesPrimaryTabModifier(event);
++  showShortcutHints.value =
++    shortcuts.sessionDigitShortcuts.value &&
++    !shortcuts.blocked(event) &&
++    tabs.value.length >= 2 &&
++    !isTypingIntoEditable(event) &&
++    usesPrimaryTabModifier(event);
+ }
+ 
+ function clearShortcutHints() {
+@@ -730,48 +717,7 @@ watch(
+   { flush: "post" }
+ );
+ 
+-useEventListener(window, "keydown", (event: KeyboardEvent) => {
+-  syncShortcutHintsVisibility(event);
+-
+-  const closeCurrentTab =
+-    !event.repeat &&
+-    event.altKey &&
+-    event.shiftKey &&
+-    !event.ctrlKey &&
+-    !event.metaKey &&
+-    event.code === "KeyW" &&
+-    !settingsOpen.value &&
+-    activeTab.value;
+-  if (closeCurrentTab) {
+-    event.preventDefault();
+-    event.stopPropagation();
+-    void closeTab(closeCurrentTab);
+-    return;
+-  }
+-
+-  if (event.defaultPrevented || tabs.value.length < 2 || isTypingIntoEditable(event)) return;
+-
+-  const targetIndex = getTabIndexFromDigitShortcut(event);
+-  if (targetIndex >= 0) {
+-    const targetTab = tabs.value[Math.min(targetIndex, tabs.value.length - 1)];
+-    if (!targetTab) return;
+-    event.preventDefault();
+-    selectTab(targetTab.id);
+-    return;
+-  }
+-
+-  if (!event.altKey || !event.shiftKey) return;
+-
+-  if (event.key === "ArrowLeft") {
+-    event.preventDefault();
+-    switchTab("previous");
+-  }
+-
+-  if (event.key === "ArrowRight") {
+-    event.preventDefault();
+-    switchTab("next");
+-  }
+-});
++useEventListener(window, "keydown", syncShortcutHintsVisibility);
+ 
+ useEventListener(window, "keyup", (event: KeyboardEvent) => {
+   syncShortcutHintsVisibility(event);
+diff --git a/ui/components/Workspace/terminalAiCommandPopover.test.ts b/ui/components/Workspace/terminalAiCommandPopover.test.ts
+index a368006..71f8257 100644
+--- a/ui/components/Workspace/terminalAiCommandPopover.test.ts
++++ b/ui/components/Workspace/terminalAiCommandPopover.test.ts
+@@ -6,7 +6,7 @@ it("limits quick approval to one alert and restores the composer after output",
+   expect(popover).toContain("isTerminalAiApprovalShortcut(event, isMacOS.value)");
+   expect(popover).toContain('void decideApproval(quickApproval.value.id, "approve")');
+   expect(popover).toContain("if (wasOpen && wasLocked) focusInput()");
+-  expect(popover).toContain('const shortcutLabel = computed(() => (isMacOS.value ? "⌘K" : "Ctrl K"));');
++  expect(popover).toContain('const shortcutLabel = computed(() => shortcuts.label("terminalAi"));');
+   expect(popover).toContain('const approvalShortcutLabel = computed(() => (isMacOS.value ? "⌘ ↵" : "Ctrl ↵"));');
+   expect(popover).toContain('v-if="quickApproval?.id === approval.id"');
+   expect(popover).toContain("{{ approvalShortcutLabel }}");
+diff --git a/ui/components/Workspace/terminalAiCommandPopover.vue b/ui/components/Workspace/terminalAiCommandPopover.vue
+index 4d17d42..4569aa6 100644
+--- a/ui/components/Workspace/terminalAiCommandPopover.vue
++++ b/ui/components/Workspace/terminalAiCommandPopover.vue
+@@ -22,15 +22,11 @@ import {
+   workspaceAssistantTerminalTargets
+ } from "~/composables/useWorkspaceAssistantSession";
+ import { resolveWorkspaceTerminalTarget } from "~/composables/useWorkspaceTerminalTasks";
+-import {
+-  canOpenTerminalAiCommand,
+-  isTerminalAiApprovalShortcut,
+-  isTerminalAiCommandShortcut,
+-  terminalAiLiveTurn
+-} from "~/utils/terminalAiCommand";
++import { canOpenTerminalAiCommand, isTerminalAiApprovalShortcut, terminalAiLiveTurn } from "~/utils/terminalAiCommand";
+ 
+ const props = defineProps<{ pane: WorkspacePane }>();
+ const { t } = useI18n();
++const shortcuts = useAppShortcuts();
+ const { isMacOS } = usePlatform();
+ const { openAi } = useAiPanel();
+ const assistantRuntime = useWorkspaceAssistantRuntime();
+@@ -50,7 +46,7 @@ const draft = computed({
+     if (session.value) session.value.draft = value;
+   }
+ });
+-const shortcutLabel = computed(() => (isMacOS.value ? "⌘K" : "Ctrl K"));
++const shortcutLabel = computed(() => shortcuts.label("terminalAi"));
+ const approvalShortcutLabel = computed(() => (isMacOS.value ? "⌘ ↵" : "Ctrl ↵"));
+ const shortcutHint = computed(() => t("TerminalAi.ShortcutHint", { shortcut: shortcutLabel.value }));
+ const sendLabel = computed(() => (submitting.value ? t("TerminalAi.Sending") : t("TerminalAi.Send")));
+@@ -172,7 +168,8 @@ function close(restoreTerminalFocus = true) {
+ }
+ 
+ function handleWindowKeydown(event: KeyboardEvent) {
+-  if (event.defaultPrevented || event.isComposing || !hostRef.value?.getClientRects().length) return;
++  if (shortcuts.blocked(event, panelRef.value?.closest('[role="dialog"]')) || !hostRef.value?.getClientRects().length)
++    return;
+   if (open.value && event.key === "Escape") {
+     if (tour.tourActive.value) return;
+     event.preventDefault();
+@@ -192,7 +189,7 @@ function handleWindowKeydown(event: KeyboardEvent) {
+     void decideApproval(quickApproval.value.id, "approve");
+     return;
+   }
+-  if (tour.tourActive.value || !isTerminalAiCommandShortcut(event, isMacOS.value) || !available.value) return;
++  if (tour.tourActive.value || !shortcuts.matches("terminalAi", event) || !available.value) return;
+   const target = event.target instanceof Element ? event.target : null;
+   const xterm = getKokoTerminalElement(props.pane.id);
+   if (!xterm?.getClientRects().length) return;
+diff --git a/ui/components/Workspace/terminalArea.vue b/ui/components/Workspace/terminalArea.vue
+index 6901f4e..06aaa0d 100644
+--- a/ui/components/Workspace/terminalArea.vue
++++ b/ui/components/Workspace/terminalArea.vue
+@@ -11,6 +11,7 @@ const showLoginPrompt = computed(
+   () => isDesktopRuntime() && authReady.value && !loggedIn.value && activeTab.value?.protocol !== "local-shell"
+ );
+ const { t } = useI18n();
++const shortcuts = useAppShortcuts();
+ const shortcutRows = computed(() => [
+   {
+     id: "connection",
+@@ -22,19 +23,19 @@ const shortcutRows = computed(() => [
+     id: "focus",
+     icon: "i-lucide-maximize-2",
+     name: t("TabMenu.FocusCurrent"),
+-    keys: ["meta", "shift", "P"]
++    keys: shortcuts.kbds("focus")
+   },
+   {
+     id: "fullscreen",
+     icon: "i-lucide-fullscreen",
+     name: t("TabMenu.FullscreenCurrent"),
+-    keys: ["meta", "shift", "F"]
++    keys: shortcuts.kbds("fullscreen")
+   },
+   {
+     id: "switch",
+     icon: "i-lucide-arrow-left-right",
+     name: t("WorkspaceEmpty.SwitchSession"),
+-    keys: ["alt", "shift", "arrowleft", "arrowright", "or", "meta", "1-9"]
++    keys: [...shortcuts.kbds("previousTab"), "or", ...shortcuts.kbds("nextTab")]
+   }
+ ]);
+ const panes = computed(() => tabs.value.flatMap((tab) => tab.panes));
+@@ -56,6 +57,7 @@ const openLogin = () => {
+     class="relative h-full min-h-0 w-full flex flex-col"
+     :style="{ backgroundColor: 'color-mix(in srgb, var(--app-main-bg) 88%, transparent)' }"
+   >
++    <WorkspaceTerminalBroadcast />
+     <div class="flex-1 min-h-0">
+       <template v-if="showLoginPrompt">
+         <div class="flex h-full min-h-0 items-center justify-center p-4 text-sm" :style="{ color: 'var(--app-muted)' }">
+diff --git a/ui/components/Workspace/terminalBroadcast.test.ts b/ui/components/Workspace/terminalBroadcast.test.ts
+new file mode 100644
+index 0000000..085c7f4
+--- /dev/null
++++ b/ui/components/Workspace/terminalBroadcast.test.ts
+@@ -0,0 +1,107 @@
++import ts from "typescript";
++import { afterEach, expect, it, vi } from "vitest";
++import * as Vue from "vue";
++import * as broadcast from "#koko/composables/terminal/useTerminalBroadcast";
++import source from "./terminalBroadcast.vue?raw";
++
++const cleanups: Array<() => void> = [];
++afterEach(() => {
++  cleanups.splice(0).forEach((cleanup) => cleanup());
++  broadcast.stopKokoTerminalBroadcast();
++  ["source", "target", "new", "database", "offline"].forEach(broadcast.unregisterKokoBroadcastEndpoint);
++});
++
++function setup() {
++  const pane = (id: string, protocol = "ssh", status = "connected") => ({
++    id,
++    protocol,
++    status,
++    mode: "session",
++    assetName: id,
++    payload: { id: `${id}-token` }
++  });
++  const tabs = Vue.ref([
++    { id: "one", panes: [pane("source")] },
++    { id: "two", panes: [pane("target"), pane("database", "mysql"), pane("offline", "ssh", "disconnected")] }
++  ]);
++  const activeTabId = Vue.ref("one");
++  const activePaneId = Vue.ref("source");
++  const activeWorkspaceMode = Vue.ref("assets");
++  const settingsOpen = Vue.ref(false);
++  const user = Vue.reactive({ loggedIn: true, currentAccountId: "account", currentUser: { org: { id: "org" } } });
++  const sends = new Map<string, ReturnType<typeof vi.fn>>();
++  for (const id of ["source", "target", "new", "database", "offline"]) {
++    const send = vi.fn();
++    sends.set(id, send);
++    broadcast.registerKokoBroadcastEndpoint(id, { canSend: () => true, send });
++  }
++  const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)![1]!;
++  const { outputText } = ts.transpileModule(script, {
++    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
++  });
++  const scope = {
++    ...Vue,
++    exports: {},
++    require: () => ({ ...broadcast, useUserInfoStore: () => user }),
++    document: { visibilityState: "visible" },
++    useI18n: () => ({ t: (key: string) => key }),
++    useToast: () => ({ add: vi.fn() }),
++    useWorkspaceTabs: () => ({ tabs, activeTabId, activePaneId }),
++    useWorkspaceMode: () => ({ activeWorkspaceMode }),
++    useSettingsWindow: () => ({ open: settingsOpen }),
++    useWorkspacePaneSurfaceRegistry: () => ({ focusPaneSurface: vi.fn() }),
++    onBeforeUnmount: Vue.onScopeDispose
++  };
++  const effects = Vue.effectScope();
++  cleanups.push(() => effects.stop());
++  const component = effects.run(() =>
++    new Function(
++      ...Object.keys(scope),
++      `${outputText}; return { start, selectTargets, selectedIds, open, candidates };`
++    )(...Object.values(scope))
++  )!;
++  const start = () => {
++    component.selectTargets();
++    component.selectedIds.value = ["target"];
++    component.start();
++    expect(broadcast.useKokoTerminalBroadcast().broadcast.value?.targetIds).toEqual(["target"]);
++  };
++  return { ...component, start, tabs, activeTabId, activePaneId, activeWorkspaceMode, user, sends, pane, settingsOpen };
++}
++
++it("requires explicit SSH selection, never enrolls new sessions, and pauses in the target dialog", () => {
++  const ui = setup();
++  expect(ui.candidates.value.map((pane: { id: string }) => pane.id)).toEqual(["target"]);
++  expect(ui.selectedIds.value).toEqual([]);
++  ui.start();
++  ui.tabs.value.push({ id: "three", panes: [ui.pane("new")] });
++  expect(broadcast.dispatchKokoBroadcastInput("source", "pwd\r")).toBe("sent");
++  expect(ui.sends.get("target")).toHaveBeenCalledExactlyOnceWith("pwd\r", false);
++  expect(ui.sends.get("new")).not.toHaveBeenCalled();
++  ui.selectTargets();
++  expect(broadcast.dispatchKokoBroadcastInput("source", "hidden")).toBe("blocked");
++  expect(ui.sends.get("target")).toHaveBeenCalledTimes(1);
++  ui.open.value = false;
++  ui.settingsOpen.value = true;
++  expect(broadcast.dispatchKokoBroadcastInput("source", "settings")).toBe("blocked");
++});
++
++it.each(["pane", "tab", "mode", "account", "org", "logout", "reconnect", "disconnect", "remove"])(
++  "stops immediately when %s changes and does not rejoin automatically",
++  (change) => {
++    const ui = setup();
++    ui.start();
++    if (change === "pane") ui.activePaneId.value = "target";
++    if (change === "tab") ui.activeTabId.value = "two";
++    if (change === "mode") ui.activeWorkspaceMode.value = "files";
++    if (change === "account") ui.user.currentAccountId = "other";
++    if (change === "org") ui.user.currentUser.org.id = "other";
++    if (change === "logout") ui.user.loggedIn = false;
++    if (change === "reconnect") ui.tabs.value[1]!.panes[0]!.payload = { id: "new-token" };
++    if (change === "disconnect") ui.tabs.value[1]!.panes[0]!.status = "disconnected";
++    if (change === "remove") ui.tabs.value.splice(1, 1);
++    expect(broadcast.useKokoTerminalBroadcast().broadcast.value).toBeNull();
++    expect(broadcast.dispatchKokoBroadcastInput("source", "x")).toBe("inactive");
++    expect(ui.sends.get("target")).not.toHaveBeenCalled();
++  }
++);
+diff --git a/ui/components/Workspace/terminalBroadcast.vue b/ui/components/Workspace/terminalBroadcast.vue
+new file mode 100644
+index 0000000..8882f7f
+--- /dev/null
++++ b/ui/components/Workspace/terminalBroadcast.vue
+@@ -0,0 +1,151 @@
++<script setup lang="ts">
++import type { WorkspacePane } from "~/composables/useWorkspaceTabs";
++import {
++  isKokoBroadcastAvailable,
++  startKokoTerminalBroadcast,
++  stopKokoTerminalBroadcast,
++  useKokoTerminalBroadcast,
++  validateKokoTerminalBroadcast
++} from "#koko/composables/terminal/useTerminalBroadcast";
++import { useUserInfoStore } from "~/store/modules/userInfo";
++
++const { t } = useI18n();
++const toast = useToast();
++const { tabs, activeTabId, activePaneId } = useWorkspaceTabs();
++const { activeWorkspaceMode } = useWorkspaceMode();
++const { open: settingsOpen } = useSettingsWindow();
++const userInfo = useUserInfoStore();
++const { focusPaneSurface } = useWorkspacePaneSurfaceRegistry();
++const { broadcast, failure } = useKokoTerminalBroadcast();
++const open = ref(false);
++const selectedIds = ref<string[]>([]);
++const panes = computed(() => tabs.value.flatMap((tab) => tab.panes));
++const source = computed(() => panes.value.find((pane) => pane.id === activePaneId.value));
++const available = (pane: WorkspacePane) =>
++  pane.protocol === "ssh" &&
++  pane.mode === "session" &&
++  pane.status === "connected" &&
++  !pane.connectionProgress &&
++  isKokoBroadcastAvailable(pane.id);
++const candidates = computed(() => panes.value.filter((pane) => pane.id !== source.value?.id && available(pane)));
++const visible = computed(() => Boolean(broadcast.value || (source.value && available(source.value))));
++
++function selectTargets() {
++  selectedIds.value = [...(broadcast.value?.targetIds || [])];
++  open.value = true;
++}
++
++function start() {
++  const origin = source.value;
++  const tabId = activeTabId.value;
++  const accountId = userInfo.currentAccountId;
++  const orgId = userInfo.currentUser?.org?.id;
++  const targets = selectedIds.value.map((id) => candidates.value.find((pane) => pane.id === id));
++  if (!origin || !available(origin) || !targets.length || targets.some((pane) => !pane)) return;
++  const participants = [origin, ...(targets as WorkspacePane[])].map((pane) => ({ pane, payload: pane.payload }));
++  const current = () =>
++    userInfo.loggedIn &&
++    userInfo.currentAccountId === accountId &&
++    userInfo.currentUser?.org?.id === orgId &&
++    activeWorkspaceMode.value === "assets" &&
++    activeTabId.value === tabId &&
++    activePaneId.value === origin.id &&
++    participants.every(
++      ({ pane, payload }) => panes.value.includes(pane) && pane.payload === payload && available(pane)
++    );
++  if (
++    !startKokoTerminalBroadcast(
++      tabId,
++      origin.id,
++      selectedIds.value,
++      current,
++      undefined,
++      () => !open.value && !settingsOpen.value && document.visibilityState === "visible"
++    )
++  ) {
++    toast.add({ title: t("TerminalBroadcast.StoppedHint"), color: "warning" });
++    return;
++  }
++  open.value = false;
++  nextTick(() => focusPaneSurface(origin.id));
++}
++
++// Reconnection, removal, switching accounts or leaving the source must never
++// silently enroll a different session in a previously selected broadcast.
++watchEffect(() => validateKokoTerminalBroadcast(), { flush: "sync" });
++watch([activePaneId, activeTabId], () => {
++  open.value = false;
++});
++watch(failure, () => {
++  toast.add({
++    title: t("TerminalBroadcast.Stopped"),
++    description: t("TerminalBroadcast.StoppedHint"),
++    color: "warning"
++  });
++});
++onBeforeUnmount(() => stopKokoTerminalBroadcast());
++</script>
++
++<template>
++  <div
++    v-if="visible"
++    class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b border-(--app-border) px-2 py-1"
++    :class="broadcast ? 'bg-warning/10' : 'bg-(--app-surface-canvas)'"
++  >
++    <span v-if="broadcast" role="status" class="mr-auto text-xs font-medium text-warning">
++      {{ source?.assetName }} · {{ t("TerminalBroadcast.Active", { count: broadcast.targetIds.length }) }}
++    </span>
++    <UButton
++      size="xs"
++      icon="i-lucide-radio"
++      :color="broadcast ? 'warning' : 'neutral'"
++      variant="ghost"
++      :label="t(broadcast ? 'TerminalBroadcast.EditTargets' : 'TerminalBroadcast.Title')"
++      @click="selectTargets"
++    />
++    <UButton
++      v-if="broadcast"
++      size="xs"
++      icon="i-lucide-square"
++      color="warning"
++      variant="soft"
++      :label="t('TerminalBroadcast.Stop')"
++      @click="stopKokoTerminalBroadcast()"
++    />
++  </div>
++  <UModal
++    v-model:open="open"
++    :title="t('TerminalBroadcast.SelectTargets')"
++    :description="t('TerminalBroadcast.Hint')"
++    :ui="{ content: 'max-w-md' }"
++  >
++    <template #body>
++      <div class="max-h-80 space-y-2 overflow-y-auto">
++        <UCheckbox
++          v-for="pane in candidates"
++          :key="pane.id"
++          :model-value="selectedIds.includes(pane.id)"
++          :label="pane.assetName"
++          :description="[pane.account, pane.address].filter(Boolean).join(' · ')"
++          @update:model-value="
++            (checked) =>
++              (selectedIds = checked ? [...selectedIds, pane.id] : selectedIds.filter((id) => id !== pane.id))
++          "
++        />
++        <p v-if="!candidates.length" class="text-xs text-muted">{{ t("TerminalBroadcast.NoTargets") }}</p>
++      </div>
++    </template>
++    <template #footer>
++      <div class="flex w-full justify-end gap-2">
++        <UButton color="neutral" variant="ghost" :label="t('Common.Cancel')" @click="open = false" />
++        <UButton
++          color="warning"
++          icon="i-lucide-radio"
++          :label="t(broadcast ? 'TerminalBroadcast.ApplyTargets' : 'TerminalBroadcast.Start')"
++          :disabled="!selectedIds.length || !source || !available(source)"
++          @click="start"
++        />
++      </div>
++    </template>
++  </UModal>
++</template>
+diff --git a/ui/components/Workspace/virtualKeyboardPopover.test.ts b/ui/components/Workspace/virtualKeyboardPopover.test.ts
+index 01ad044..5dea615 100644
+--- a/ui/components/Workspace/virtualKeyboardPopover.test.ts
++++ b/ui/components/Workspace/virtualKeyboardPopover.test.ts
+@@ -28,6 +28,7 @@ function setup(protocol = "ssh") {
+     exports: {},
+     require: () => ({
+       sendKokoTerminalData,
++      dispatchKokoBroadcastInput: () => "inactive",
+       getLionWorkspaceSession: (id: string) => ({
+         sendCombinationKeys,
+         isRemoteApp,
+diff --git a/ui/components/Workspace/virtualKeyboardPopover.vue b/ui/components/Workspace/virtualKeyboardPopover.vue
+index d065571..74b074c 100644
+--- a/ui/components/Workspace/virtualKeyboardPopover.vue
++++ b/ui/components/Workspace/virtualKeyboardPopover.vue
+@@ -1,6 +1,7 @@
+ <script setup lang="ts">
+ import { useEventListener, useMediaQuery } from "@vueuse/core";
+ import { sendKokoTerminalData } from "#koko";
++import { dispatchKokoBroadcastInput } from "#koko/composables/terminal/useTerminalBroadcast";
+ import { getLionWorkspaceSession } from "~/lion/workspaces/useLionWorkspaceSessionRegistry";
+ 
+ type Modifier = "ctrl" | "alt" | "shift" | "win" | "caps";
+@@ -338,6 +339,11 @@ function sendWindowsKeys(keys: string[]) {
+   return true;
+ }
+ 
++function sendTerminalInput(paneId: string, data: string) {
++  const result = dispatchKokoBroadcastInput(paneId, data);
++  return result === "inactive" ? sendKokoTerminalData(paneId, data) : result === "sent";
++}
++
+ function press(value: string): (() => void) | undefined {
+   const paneId = activePane.value?.id;
+   if (available.value && paneId) {
+@@ -348,7 +354,7 @@ function press(value: string): (() => void) | undefined {
+         controller.sendKeyEvent(1, keysym);
+         return () => controller.sendKeyEvent(0, keysym);
+       }
+-    } else if (sendKokoTerminalData(paneId, encodedKey(value))) {
++    } else if (sendTerminalInput(paneId, encodedKey(value))) {
+       // Terminal protocols carry keypress bytes, not separate key-down/key-up events.
+       return () => {};
+     }
+@@ -389,7 +395,7 @@ function sendShortcut(shortcut: ShortcutKey) {
+   const paneId = activePane.value?.id;
+   const sent = shortcut.windowsKeys
+     ? sendWindowsKeys(shortcut.windowsKeys)
+-    : Boolean(paneId && shortcut.terminalData && sendKokoTerminalData(paneId, shortcut.terminalData));
++    : Boolean(paneId && shortcut.terminalData && sendTerminalInput(paneId, shortcut.terminalData));
+   if (!sent) toast.add({ title: t("koko.terminal.noActiveTerminal"), color: "warning" });
+ }
+ 
+diff --git a/ui/composables/loadSettingsSection.ts b/ui/composables/loadSettingsSection.ts
+index f4d1446..0bbbfeb 100644
+--- a/ui/composables/loadSettingsSection.ts
++++ b/ui/composables/loadSettingsSection.ts
+@@ -2,4 +2,5 @@ export const SettingsUserPage = defineAsyncComponent(() => import("~/pages/setti
+ export const SettingsGeneralPage = defineAsyncComponent(() => import("~/pages/setting/general.vue"));
+ export const SettingsAppearancePage = defineAsyncComponent(() => import("~/pages/setting/appearance.vue"));
+ export const SettingsApplicationPage = defineAsyncComponent(() => import("~/pages/setting/application.vue"));
++export const SettingsShortcutsPage = defineAsyncComponent(() => import("~/pages/setting/shortcuts.vue"));
+ export const SettingsAboutPage = defineAsyncComponent(() => import("~/pages/setting/about.vue"));
+diff --git a/ui/composables/useAppShortcuts.ts b/ui/composables/useAppShortcuts.ts
+new file mode 100644
+index 0000000..f644450
+--- /dev/null
++++ b/ui/composables/useAppShortcuts.ts
+@@ -0,0 +1,27 @@
++import { isWorkspaceTourActive } from "~/composables/useWorkspaceTour";
++import type { ShortcutId } from "~/shared/shortcuts";
++import { matchesShortcut, shortcutBindings, shortcutKeyLabels, shortcutLabel } from "~/shared/shortcuts";
++
++export function useAppShortcuts() {
++  const { shortcutOverrides, sessionDigitShortcuts } = useSettingManager();
++  const { isMacOS } = usePlatform();
++  const { open: settingsOpen } = useSettingsWindow();
++  const environment = computed(() => ({ mac: isMacOS.value, desktop: isDesktopRuntime() }));
++  const bindings = (id: ShortcutId) => shortcutBindings(id, shortcutOverrides.value, environment.value);
++  const matches = (id: ShortcutId, event: KeyboardEvent) =>
++    bindings(id).some((binding) => matchesShortcut(event, binding, isMacOS.value, true));
++  const kbds = (id: ShortcutId) => (bindings(id)[0] ? shortcutKeyLabels(bindings(id)[0]!, isMacOS.value) : []);
++  const label = (id: ShortcutId) =>
++    bindings(id)
++      .map((binding) => shortcutLabel(binding, isMacOS.value))
++      .join(" / ");
++  const blocked = (event: KeyboardEvent, allowedDialog?: Element | null) =>
++    event.defaultPrevented ||
++    event.isComposing ||
++    settingsOpen.value ||
++    isWorkspaceTourActive() ||
++    (event.target instanceof Element &&
++      Boolean(event.target.closest('[role="dialog"], [role="alertdialog"], [data-shortcut-recorder]')) &&
++      event.target.closest('[role="dialog"], [role="alertdialog"], [data-shortcut-recorder]') !== allowedDialog);
++  return { bindings, matches, kbds, label, blocked, environment, sessionDigitShortcuts };
++}
+diff --git a/ui/composables/useSettingManager.ts b/ui/composables/useSettingManager.ts
+index 6fee33d..8a0a2b7 100644
+--- a/ui/composables/useSettingManager.ts
++++ b/ui/composables/useSettingManager.ts
+@@ -1,3 +1,5 @@
++import type { ShortcutOverrides } from "~/shared/shortcuts";
++import { normalizeShortcutOverrides } from "~/shared/shortcuts";
+ import type { UiRadius, UserSettingPersistedState } from "~/composables/useSettingStorage";
+ import type {
+   AppConfigType,
+@@ -387,6 +389,14 @@ export const useSettingManager = () => {
+ 
+   return {
+     ...toRefs(state),
++    setShortcutOverrides(value: ShortcutOverrides) {
++      state.shortcutOverrides = normalizeShortcutOverrides(value);
++      persist({ shortcutOverrides: state.shortcutOverrides });
++    },
++    setSessionDigitShortcuts(enabled: boolean) {
++      state.sessionDigitShortcuts = enabled;
++      persist({ sessionDigitShortcuts: enabled });
++    },
+ 
+     setLang,
+     setSort,
+diff --git a/ui/composables/useSettingStorage.shortcuts.test.ts b/ui/composables/useSettingStorage.shortcuts.test.ts
+new file mode 100644
+index 0000000..9441e7e
+--- /dev/null
++++ b/ui/composables/useSettingStorage.shortcuts.test.ts
+@@ -0,0 +1,50 @@
++import ts from "typescript";
++import { expect, it } from "vitest";
++import { normalizeShortcutOverrides } from "~/shared/shortcuts";
++import source from "./useSettingStorage.ts?raw";
++
++it("persists shortcut edits, disabled actions and reset across fresh storage instances", async () => {
++  const values = new Map<string, string>();
++  const events = new EventTarget();
++  const browser = {
++    localStorage: {
++      getItem: (key: string) => values.get(key) ?? null,
++      setItem: (key: string, value: string) => values.set(key, value)
++    },
++    dispatchEvent: events.dispatchEvent.bind(events),
++    addEventListener: events.addEventListener.bind(events),
++    removeEventListener: events.removeEventListener.bind(events)
++  };
++  const { outputText } = ts.transpileModule(source.replaceAll("import.meta.client", "true"), {
++    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
++  });
++  const loadModule = () =>
++    new Function(
++      "require",
++      "globalThis",
++      "isDesktopRuntime",
++      `const exports = {};\n${outputText}; return exports.useSettingStorage();`
++    )(
++      () => ({
++        normalizeShortcutOverrides,
++        DEFAULT_SIDEBAR_SECTIONS: {},
++        normalizeSidebarSections: (value: unknown) => value
++      }),
++      browser,
++      () => false
++    );
++  // CommonJS exports are scoped to each simulated reload, storage survives it.
++  const create = loadModule;
++  const storage = create();
++  expect((await storage.load()).shortcutOverrides).toEqual({});
++  await storage.patch({
++    shortcutOverrides: { nextTab: "Mod+Alt+KeyN", terminalAi: null },
++    sessionDigitShortcuts: false
++  });
++  const reloaded = create();
++  expect((await reloaded.load()).shortcutOverrides).toEqual({ nextTab: "Mod+Alt+KeyN", terminalAi: null });
++  expect((await reloaded.load()).sessionDigitShortcuts).toBe(false);
++  await reloaded.patch({ shortcutOverrides: {}, sessionDigitShortcuts: true });
++  expect((await create().load()).shortcutOverrides).toEqual({});
++  expect((await create().load()).sessionDigitShortcuts).toBe(true);
++});
+diff --git a/ui/composables/useSettingStorage.ts b/ui/composables/useSettingStorage.ts
+index 3825881..0202eb6 100644
+--- a/ui/composables/useSettingStorage.ts
++++ b/ui/composables/useSettingStorage.ts
+@@ -1,3 +1,5 @@
++import type { ShortcutOverrides } from "~/shared/shortcuts";
++import { normalizeShortcutOverrides } from "~/shared/shortcuts";
+ import type { ThemePresetId } from "~/composables/useThemePresets";
+ import type { DesktopStore, DesktopUnlistenFn } from "~/shared/desktop/bridge";
+ import type { CodeMirrorThemePresetId } from "~/shared/theme/presets/codemirror";
+@@ -87,6 +89,8 @@ export interface UserSettingPersistedState {
+   modernIsland: boolean;
+   uiRadius: UiRadius;
+   debugLog: boolean;
++  shortcutOverrides: ShortcutOverrides;
++  sessionDigitShortcuts: boolean;
+ }
+ 
+ const STORE_PATH = "user-setting.json";
+@@ -127,7 +131,9 @@ export const DEFAULT_STATE: UserSettingPersistedState = {
+   sidebarSections: DEFAULT_SIDEBAR_SECTIONS,
+   modernIsland: false,
+   uiRadius: "small",
+-  debugLog: false
++  debugLog: false,
++  shortcutOverrides: {},
++  sessionDigitShortcuts: true
+ };
+ 
+ let storeInstance: DesktopStore | null = null;
+@@ -145,7 +151,9 @@ const loadWebState = () => {
+       uiFontSize: normalizeFontSize(parsed.uiFontSize),
+       codeFontSize: normalizeFontSize(parsed.codeFontSize),
+       sidebarWidth: normalizeSidebarWidth(parsed.sidebarWidth),
+-      sidebarSections: normalizeSidebarSections(parsed.sidebarSections)
++      sidebarSections: normalizeSidebarSections(parsed.sidebarSections),
++      shortcutOverrides: normalizeShortcutOverrides(parsed.shortcutOverrides),
++      sessionDigitShortcuts: parsed.sessionDigitShortcuts !== false
+     };
+   } catch {
+     return DEFAULT_STATE;
+@@ -184,7 +192,9 @@ export const useSettingStorage = () => {
+       uiFontSize: normalizeFontSize(saved.uiFontSize),
+       codeFontSize: normalizeFontSize(saved.codeFontSize),
+       sidebarWidth: normalizeSidebarWidth(saved.sidebarWidth),
+-      sidebarSections: normalizeSidebarSections(saved.sidebarSections)
++      sidebarSections: normalizeSidebarSections(saved.sidebarSections),
++      shortcutOverrides: normalizeShortcutOverrides(saved.shortcutOverrides),
++      sessionDigitShortcuts: saved.sessionDigitShortcuts !== false
+     };
+   };
+ 
+@@ -225,7 +235,9 @@ export const useSettingStorage = () => {
+           uiFontSize: normalizeFontSize(next.uiFontSize),
+           codeFontSize: normalizeFontSize(next.codeFontSize),
+           sidebarWidth: normalizeSidebarWidth(next.sidebarWidth),
+-          sidebarSections: normalizeSidebarSections(next.sidebarSections)
++          sidebarSections: normalizeSidebarSections(next.sidebarSections),
++          shortcutOverrides: normalizeShortcutOverrides(next.shortcutOverrides),
++          sessionDigitShortcuts: next.sessionDigitShortcuts !== false
+         });
+       };
+ 
+@@ -242,7 +254,9 @@ export const useSettingStorage = () => {
+           uiFontSize: normalizeFontSize(next.uiFontSize),
+           codeFontSize: normalizeFontSize(next.codeFontSize),
+           sidebarWidth: normalizeSidebarWidth(next.sidebarWidth),
+-          sidebarSections: normalizeSidebarSections(next.sidebarSections)
++          sidebarSections: normalizeSidebarSections(next.sidebarSections),
++          shortcutOverrides: normalizeShortcutOverrides(next.shortcutOverrides),
++          sessionDigitShortcuts: next.sessionDigitShortcuts !== false
+         });
+       }
+     });
+diff --git a/ui/composables/useSettingsWindow.ts b/ui/composables/useSettingsWindow.ts
+index b2b4125..1b6c7e2 100644
+--- a/ui/composables/useSettingsWindow.ts
++++ b/ui/composables/useSettingsWindow.ts
+@@ -1,4 +1,4 @@
+-export type SettingsSection = "user" | "general" | "appearance" | "application" | "about";
++export type SettingsSection = "user" | "general" | "appearance" | "application" | "shortcuts" | "about";
+ 
+ export const useSettingsWindow = () => {
+   const route = useRoute();
+@@ -8,7 +8,7 @@ export const useSettingsWindow = () => {
+ 
+   const openSettings = async (path = "/setting/general") => {
+     const [, section, protocol] =
+-      path.match(/^\/setting\/(user|general|appearance|application|about)(?:\/([^/?#]+))?/) || [];
++      path.match(/^\/setting\/(user|general|appearance|application|shortcuts|about)(?:\/([^/?#]+))?/) || [];
+ 
+     if (section) {
+       activeSection.value = section as SettingsSection;
+diff --git a/ui/composables/useWorkspaceFullscreenShortcuts.ts b/ui/composables/useWorkspaceFullscreenShortcuts.ts
+index d6bfdf9..cec4138 100644
+--- a/ui/composables/useWorkspaceFullscreenShortcuts.ts
++++ b/ui/composables/useWorkspaceFullscreenShortcuts.ts
+@@ -1,8 +1,7 @@
+-import { isWorkspaceTourActive } from "~/composables/useWorkspaceTour";
+ import { desktopListen, desktopWindow } from "~/shared/desktop/bridge";
+ 
+ export function useWorkspaceFullscreenShortcuts() {
+-  const { isMacOS } = usePlatform();
++  const shortcuts = useAppShortcuts();
+   const { activeTabId, enterFullscreenMode, exitFocusMode, nativeFullscreen, workspaceFullscreen } = useWorkspaceTabs();
+ 
+   const toggleDesktopFullscreen = async () => {
+@@ -22,7 +21,7 @@ export function useWorkspaceFullscreenShortcuts() {
+   };
+ 
+   const handleEscape = (event: KeyboardEvent) => {
+-    if (isWorkspaceTourActive() || event.key !== "Escape" || event.repeat) return;
++    if (shortcuts.blocked(event) || event.key !== "Escape" || event.repeat) return;
+     if (!workspaceFullscreen.value && !nativeFullscreen.value) return;
+     event.preventDefault();
+     event.stopImmediatePropagation();
+@@ -30,12 +29,11 @@ export function useWorkspaceFullscreenShortcuts() {
+   };
+ 
+   const handleFullscreenShortcut = (event: KeyboardEvent) => {
+-    if (isWorkspaceTourActive() || event.repeat || event.altKey || !event.shiftKey || event.code !== "KeyF") return;
+-    const usesPrimaryModifier = isMacOS.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+-    if (!usesPrimaryModifier || (!workspaceFullscreen.value && !nativeFullscreen.value && !activeTabId.value)) return;
++    if (shortcuts.blocked(event) || !shortcuts.matches("fullscreen", event)) return;
++    if (!workspaceFullscreen.value && !nativeFullscreen.value && !activeTabId.value) return;
+     event.preventDefault();
+     event.stopImmediatePropagation();
+-    void toggleDesktopFullscreen();
++    if (!event.repeat) void toggleDesktopFullscreen();
+   };
+ 
+   useEventListener(window, "keydown", handleEscape, { capture: true });
+diff --git a/ui/composables/useWorkspaceSessionShortcuts.test.ts b/ui/composables/useWorkspaceSessionShortcuts.test.ts
+new file mode 100644
+index 0000000..76e8923
+--- /dev/null
++++ b/ui/composables/useWorkspaceSessionShortcuts.test.ts
+@@ -0,0 +1,295 @@
++import { expect, it, vi } from "vitest";
++import ts from "typescript";
++import source from "./useWorkspaceSessionShortcuts.ts?raw";
++import type { ShortcutId, ShortcutOverrides } from "~/shared/shortcuts";
++import { matchesShortcut, shortcutBindings } from "~/shared/shortcuts";
++import type { WorkspaceSessionTab } from "~/composables/useWorkspaceTabs";
++
++class Target {
++  isContentEditable = false;
++  constructor(private kind = "terminal") {}
++  closest(selector: string) {
++    return (this.kind === "terminal" && selector === ".xterm") ||
++      (this.kind === "editor" && selector.includes(".cm-editor")) ||
++      (this.kind === "input" && selector.includes("input"))
++      ? this
++      : null;
++  }
++}
++
++function setup(desktop = false, mac = false, standalone = false) {
++  const state = {
++    overrides: {} as ShortcutOverrides,
++    digits: { value: true },
++    settings: { value: false },
++    enabled: true,
++    activeTabId: { value: "one" },
++    focusMode: { value: false },
++    tabs: { value: [{ id: "one" }, { id: "two" }, { id: "three" }] as WorkspaceSessionTab[] }
++  };
++  const actions = {
++    closeSession: vi.fn(),
++    enterFocusMode: vi.fn(),
++    exitFocusMode: vi.fn(),
++    activateAdjacentSession: vi.fn(),
++    setActiveSession: vi.fn(),
++    canSplitWorkspace: vi.fn(() => true),
++    splitWorkspace: vi.fn(),
++    cloneSession: vi.fn(),
++    openNewSession: vi.fn(),
++    invoke: vi.fn()
++  };
++  let listener: (event: KeyboardEvent) => void;
++  let menuListener: (event: { payload: string }) => void;
++  let mounted: () => Promise<void>;
++  let dispose: () => void;
++  const off = vi.fn();
++  const scope = {
++    exports: {},
++    require: () => ({
++      isWorkspaceTourActive: () => false,
++      desktopInvoke: actions.invoke,
++      desktopListen: async (_name: string, fn: typeof menuListener) => {
++        menuListener = fn;
++        return off;
++      }
++    }),
++    window: {},
++    HTMLElement: Target,
++    useAppShortcuts: () => ({
++      blocked: (event: KeyboardEvent) => event.defaultPrevented || event.isComposing || state.settings.value,
++      matches: (id: ShortcutId, event: KeyboardEvent) =>
++        shortcutBindings(id, state.overrides, { mac, desktop }).some((binding) =>
++          matchesShortcut(event, binding, mac, true)
++        ),
++      sessionDigitShortcuts: state.digits
++    }),
++    usePlatform: () => ({ isMacOS: { value: mac } }),
++    useSettingsWindow: () => ({ open: state.settings }),
++    useWorkspaceTabs: () => ({ ...state, ...actions }),
++    useWorkspaceTabMenu: () => actions,
++    useEventListener: (_target: unknown, _name: string, fn: typeof listener, options: { capture: boolean }) => {
++      listener = fn;
++      expect(options.capture).toBe(true);
++    },
++    onMounted: (fn: typeof mounted) => {
++      mounted = fn;
++    },
++    onBeforeUnmount: (fn: typeof dispose) => {
++      dispose = fn;
++    },
++    isDesktopRuntime: () => desktop
++  };
++  const { outputText } = ts.transpileModule(source, {
++    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
++  });
++  const hook = new Function(...Object.keys(scope), `${outputText}; return exports.useWorkspaceSessionShortcuts;`)(
++    ...Object.values(scope)
++  );
++  hook(() => state.enabled, standalone ? undefined : actions.openNewSession);
++  const press = (code: string, modifiers: Record<string, unknown> = {}, target = new Target()) => {
++    const event = {
++      code,
++      ctrlKey: false,
++      metaKey: false,
++      altKey: false,
++      shiftKey: false,
++      target,
++      defaultPrevented: false,
++      preventDefault: vi.fn(function (this: { defaultPrevented: boolean }) {
++        this.defaultPrevented = true;
++      }),
++      stopImmediatePropagation: vi.fn(),
++      ...modifiers
++    };
++    listener!(event as unknown as KeyboardEvent);
++    return event;
++  };
++  return {
++    state,
++    actions,
++    press,
++    mount: () => mounted!(),
++    menu: (payload: string) => menuListener!({ payload }),
++    dispose: () => dispose!(),
++    off
++  };
++}
++
++it("consumes a custom navigation chord before it reaches the remote terminal and releases the old chord", () => {
++  const rt = setup();
++  rt.state.overrides.nextTab = "Mod+Shift+KeyY";
++  const old = rt.press("ArrowRight", { altKey: true, shiftKey: true });
++  expect(old.defaultPrevented).toBe(false);
++  const custom = rt.press("KeyY", { ctrlKey: true, shiftKey: true });
++  expect(rt.actions.activateAdjacentSession).toHaveBeenCalledExactlyOnceWith("next");
++  expect(custom.defaultPrevented).toBe(true);
++  expect(custom.stopImmediatePropagation).toHaveBeenCalledOnce();
++  const repeated = rt.press("KeyY", { ctrlKey: true, shiftKey: true, repeat: true });
++  expect(repeated.defaultPrevented).toBe(true);
++  expect(rt.actions.activateAdjacentSession).toHaveBeenCalledOnce();
++  rt.state.overrides.nextTab = null;
++  expect(rt.press("KeyY", { ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
++});
++
++it.each([false, true])("splits a single active workspace before keys reach the terminal (desktop: %s)", (desktop) => {
++  for (const mac of [false, true]) {
++    const rt = setup(desktop, mac);
++    rt.state.tabs.value = [rt.state.tabs.value[0]!];
++    const modifiers = mac ? { metaKey: true } : { ctrlKey: true, shiftKey: true };
++    const vertical = rt.press(mac ? "KeyD" : "KeyO", modifiers);
++    expect(rt.actions.splitWorkspace).toHaveBeenLastCalledWith("one", "vertical");
++    expect(vertical.defaultPrevented).toBe(true);
++    expect(vertical.stopImmediatePropagation).toHaveBeenCalledOnce();
++    rt.press(mac ? "KeyD" : "KeyE", { ...modifiers, shiftKey: true });
++    expect(rt.actions.splitWorkspace).toHaveBeenLastCalledWith("one", "horizontal");
++    expect(rt.actions.setActiveSession).toHaveBeenCalledWith("one");
++    rt.press(mac ? "KeyD" : "KeyE", { ...modifiers, shiftKey: true, repeat: true });
++    expect(rt.actions.splitWorkspace).toHaveBeenCalledTimes(2);
++  }
++});
++
++it("honors split limits, custom bindings, disabled actions and terminal Ctrl+D", () => {
++  const rt = setup();
++  rt.actions.canSplitWorkspace.mockReturnValue(false);
++  expect(rt.press("KeyO", { ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(true);
++  expect(rt.actions.splitWorkspace).not.toHaveBeenCalled();
++  rt.actions.canSplitWorkspace.mockReturnValue(true);
++  rt.state.overrides.splitVertical = "Mod+Alt+KeyY";
++  expect(rt.press("KeyO", { ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
++  rt.press("KeyY", { ctrlKey: true, altKey: true });
++  expect(rt.actions.splitWorkspace).toHaveBeenCalledExactlyOnceWith("one", "vertical");
++  rt.state.overrides.splitVertical = null;
++  expect(rt.press("KeyY", { ctrlKey: true, altKey: true }).defaultPrevented).toBe(false);
++  expect(rt.press("KeyD", { ctrlKey: true }).defaultPrevented).toBe(false);
++});
++
++it("leaves split keys to editors and inputs and blocks inactive or modal workspaces", () => {
++  const rt = setup();
++  for (const kind of ["editor", "input"]) {
++    expect(rt.press("KeyO", { ctrlKey: true, shiftKey: true }, new Target(kind)).defaultPrevented).toBe(false);
++    expect(rt.press("KeyE", { ctrlKey: true, shiftKey: true }, new Target(kind)).defaultPrevented).toBe(false);
++  }
++  for (const modifiers of [{ isComposing: true }, { defaultPrevented: true }, { altKey: true }]) {
++    rt.press("KeyO", { ctrlKey: true, shiftKey: true, ...modifiers });
++  }
++  rt.state.settings.value = true;
++  rt.press("KeyO", { ctrlKey: true, shiftKey: true });
++  rt.state.settings.value = false;
++  rt.state.enabled = false;
++  rt.press("KeyO", { ctrlKey: true, shiftKey: true });
++  rt.state.enabled = true;
++  rt.state.activeTabId.value = "";
++  rt.press("KeyO", { ctrlKey: true, shiftKey: true });
++  expect(rt.actions.splitWorkspace).not.toHaveBeenCalled();
++});
++
++it("keeps number navigation out of editors, inputs and disabled groups", () => {
++  const rt = setup();
++  for (const kind of ["editor", "input"]) {
++    rt.press("Digit2", { ctrlKey: true }, new Target(kind));
++    expect(rt.press("ArrowLeft", { altKey: true, shiftKey: true }, new Target(kind)).defaultPrevented).toBe(false);
++  }
++  expect(rt.actions.activateAdjacentSession).not.toHaveBeenCalled();
++  expect(rt.actions.setActiveSession).not.toHaveBeenCalled();
++  rt.press("Digit9", { ctrlKey: true });
++  expect(rt.actions.setActiveSession).toHaveBeenCalledExactlyOnceWith("three");
++  rt.state.digits.value = false;
++  expect(rt.press("Digit1", { ctrlKey: true }).defaultPrevented).toBe(false);
++});
++
++it("does not close a workspace for the editor's standard close-file chord", () => {
++  const rt = setup(true);
++  expect(rt.press("KeyW", { ctrlKey: true }, new Target("editor")).defaultPrevented).toBe(false);
++  expect(rt.actions.closeSession).not.toHaveBeenCalled();
++  rt.press("KeyW", { altKey: true, shiftKey: true });
++  expect(rt.actions.closeSession).toHaveBeenCalledExactlyOnceWith("one");
++  rt.state.overrides.closeTab = null;
++  expect(rt.press("KeyW", { ctrlKey: true }).defaultPrevented).toBe(false);
++  expect(rt.press("KeyW", { altKey: true, shiftKey: true }).defaultPrevented).toBe(false);
++});
++
++it("blocks workspace actions during settings, composition, repeats and inactive workspaces", () => {
++  const rt = setup();
++  for (const modifiers of [{ isComposing: true }, { repeat: true }, { defaultPrevented: true }]) {
++    rt.press("KeyP", { ctrlKey: true, shiftKey: true, ...modifiers });
++  }
++  rt.state.settings.value = true;
++  rt.press("KeyP", { ctrlKey: true, shiftKey: true });
++  rt.state.settings.value = false;
++  rt.state.enabled = false;
++  rt.press("KeyP", { ctrlKey: true, shiftKey: true });
++  expect(rt.actions.enterFocusMode).not.toHaveBeenCalled();
++});
++
++it("keeps menu clicks functional after disabling a shortcut and cleans up detached windows", async () => {
++  const rt = setup(true);
++  rt.state.overrides.closeTab = null;
++  await rt.mount();
++  rt.menu("close-current-tab");
++  expect(rt.actions.closeSession).toHaveBeenCalledExactlyOnceWith("one");
++  rt.state.settings.value = true;
++  rt.menu("close-current-tab");
++  expect(rt.actions.closeSession).toHaveBeenCalledOnce();
++  rt.dispose();
++  expect(rt.off).toHaveBeenCalledOnce();
++});
++
++it.each([false, true])("clones the active tab with Option/Alt+Shift+D (desktop: %s)", (desktop) => {
++  const rt = setup(desktop, true);
++  const tab = { id: "two", payload: { token: { id: "token" } } } as WorkspaceSessionTab;
++  rt.state.tabs.value[1] = tab;
++  rt.state.activeTabId.value = "two";
++  const chord = { altKey: true, shiftKey: true };
++  expect(rt.press("KeyD", chord).defaultPrevented).toBe(true);
++  expect(rt.actions.cloneSession).toHaveBeenCalledExactlyOnceWith(tab);
++  rt.press("KeyD", { ...chord, repeat: true });
++  expect(rt.actions.cloneSession).toHaveBeenCalledOnce();
++  for (const kind of ["editor", "input"]) {
++    expect(rt.press("KeyD", chord, new Target(kind)).defaultPrevented).toBe(false);
++  }
++  rt.state.overrides.cloneTab = null;
++  expect(rt.press("KeyD", chord).defaultPrevented).toBe(false);
++  rt.state.overrides.cloneTab = "Mod+Alt+KeyY";
++  expect(rt.press("KeyD", chord).defaultPrevented).toBe(false);
++  rt.press("KeyY", { metaKey: true, altKey: true });
++  expect(rt.actions.cloneSession).toHaveBeenCalledTimes(2);
++});
++
++it("never attempts to clone a local shell, script editor or tokenless tab", () => {
++  const rt = setup(true);
++  rt.press("KeyD", { altKey: true, shiftKey: true });
++  expect(rt.actions.cloneSession).not.toHaveBeenCalled();
++});
++
++it.each([false, true])("opens the new-session picker without an active tab (mac: %s)", (mac) => {
++  const rt = setup(true, mac);
++  rt.state.activeTabId.value = "";
++  rt.state.enabled = false;
++  const chord = mac ? { metaKey: true } : { ctrlKey: true };
++  const event = rt.press("KeyT", chord);
++  expect(event.defaultPrevented).toBe(true);
++  expect(event.stopImmediatePropagation).toHaveBeenCalledOnce();
++  expect(rt.actions.openNewSession).toHaveBeenCalledOnce();
++  rt.press("KeyT", { ...chord, repeat: true });
++  expect(rt.actions.openNewSession).toHaveBeenCalledOnce();
++  rt.state.settings.value = true;
++  rt.press("KeyT", chord);
++  expect(rt.actions.openNewSession).toHaveBeenCalledOnce();
++  rt.state.settings.value = false;
++  rt.state.overrides.newSession = null;
++  expect(rt.press("KeyT", chord).defaultPrevented).toBe(false);
++  rt.state.overrides.newSession = "Mod+Alt+KeyT";
++  expect(rt.press("KeyT", chord).defaultPrevented).toBe(false);
++  rt.press("KeyT", { ...chord, altKey: true });
++  expect(rt.actions.openNewSession).toHaveBeenCalledTimes(2);
++});
++
++it("leaves browser new-tab shortcuts intact and opens the main picker from standalone desktop windows", () => {
++  const web = setup(false, true);
++  expect(web.press("KeyT", { metaKey: true }).defaultPrevented).toBe(false);
++  expect(web.actions.openNewSession).not.toHaveBeenCalled();
++  const standalone = setup(true, true, true);
++  standalone.press("KeyT", { metaKey: true });
++  expect(standalone.actions.invoke).toHaveBeenCalledExactlyOnceWith("open_new_session");
++});
+diff --git a/ui/composables/useWorkspaceSessionShortcuts.ts b/ui/composables/useWorkspaceSessionShortcuts.ts
+new file mode 100644
+index 0000000..b9d5c62
+--- /dev/null
++++ b/ui/composables/useWorkspaceSessionShortcuts.ts
+@@ -0,0 +1,109 @@
++import { isWorkspaceTourActive } from "~/composables/useWorkspaceTour";
++import { desktopInvoke, desktopListen } from "~/shared/desktop/bridge";
++import type { WorkspaceSplitDirection } from "~/composables/useWorkspaceTabs";
++
++export function useWorkspaceSessionShortcuts(
++  enabled: () => boolean = () => true,
++  openNewSession: () => void = () => {
++    if (isDesktopRuntime()) void desktopInvoke("open_new_session");
++  }
++) {
++  const shortcuts = useAppShortcuts();
++  const { cloneSession } = useWorkspaceTabMenu();
++  const { isMacOS } = usePlatform();
++  const { open: settingsOpen } = useSettingsWindow();
++  const {
++    activeTabId,
++    tabs,
++    closeSession,
++    focusMode,
++    enterFocusMode,
++    exitFocusMode,
++    activateAdjacentSession,
++    setActiveSession,
++    canSplitWorkspace,
++    splitWorkspace
++  } = useWorkspaceTabs();
++  const toggleFocus = () => {
++    if (focusMode.value) void exitFocusMode();
++    else if (activeTabId.value) enterFocusMode(activeTabId.value);
++  };
++  const split = (direction: WorkspaceSplitDirection) => {
++    if (!canSplitWorkspace(activeTabId.value, direction)) return;
++    splitWorkspace(activeTabId.value, direction);
++    setActiveSession(activeTabId.value);
++  };
++
++  useEventListener(
++    window,
++    "keydown",
++    (event: KeyboardEvent) => {
++      if (shortcuts.blocked(event)) return;
++      if (shortcuts.matches("newSession", event)) {
++        event.preventDefault();
++        event.stopImmediatePropagation();
++        if (!event.repeat) openNewSession();
++        return;
++      }
++      if (!enabled() || !activeTabId.value) return;
++      const target = event.target instanceof HTMLElement ? event.target : null;
++      const editable =
++        target &&
++        !target.closest(".xterm") &&
++        (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"], .cm-editor'));
++      let action: (() => void) | undefined;
++      if (shortcuts.matches("closeTab", event)) {
++        if (target?.closest(".cm-editor") && event.code === "KeyW" && (event.metaKey || event.ctrlKey)) return;
++        action = () => {
++          void closeSession(activeTabId.value);
++        };
++      } else if (shortcuts.matches("focus", event)) {
++        action = toggleFocus;
++      } else if (!editable && shortcuts.matches("cloneTab", event)) {
++        action = () => {
++          const tab = tabs.value.find((tab) => tab.id === activeTabId.value);
++          if (tab && (tab.payload?.id || tab.payload?.token?.id)) void cloneSession(tab);
++        };
++      } else if (!editable && shortcuts.matches("splitVertical", event)) {
++        action = () => split("vertical");
++      } else if (!editable && shortcuts.matches("splitHorizontal", event)) {
++        action = () => split("horizontal");
++      } else if (tabs.value.length >= 2 && !editable) {
++        if (shortcuts.matches("previousTab", event)) action = () => activateAdjacentSession("previous");
++        else if (shortcuts.matches("nextTab", event)) action = () => activateAdjacentSession("next");
++        else if (shortcuts.sessionDigitShortcuts.value) {
++          const primary = isMacOS.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
++          const digit =
++            primary && !event.altKey && !event.shiftKey && event.code.match(/^(?:Digit|Numpad)([1-9])$/)?.[1];
++          if (digit) {
++            const index =
++              Number(digit) === 9 ? tabs.value.length - 1 : Math.min(Number(digit) - 1, tabs.value.length - 1);
++            action = () => setActiveSession(tabs.value[index]!.id);
++          }
++        }
++      }
++      if (!action) return;
++      event.preventDefault();
++      event.stopImmediatePropagation();
++      if (!event.repeat) action();
++    },
++    { capture: true }
++  );
++
++  let unlisten: (() => void) | undefined;
++  let disposed = false;
++  onMounted(async () => {
++    if (!isDesktopRuntime()) return;
++    const off = await desktopListen<string>("desktop-menu-command", ({ payload }) => {
++      if (!enabled() || settingsOpen.value || isWorkspaceTourActive()) return;
++      if (payload === "close-current-tab" && activeTabId.value) void closeSession(activeTabId.value);
++      if (payload === "toggle-focus-mode") toggleFocus();
++    });
++    if (disposed) off();
++    else unlisten = off;
++  });
++  onBeforeUnmount(() => {
++    disposed = true;
++    unlisten?.();
++  });
++}
+diff --git a/ui/koko/components/Terminal/index.vue b/ui/koko/components/Terminal/index.vue
+index 56148d3..9b373f6 100644
+--- a/ui/koko/components/Terminal/index.vue
++++ b/ui/koko/components/Terminal/index.vue
+@@ -10,6 +10,7 @@ import { useKokoHostAdapter } from "#koko/host";
+ 
+ const showSearchInput = ref(false);
+ const { t } = useI18n();
++const shortcuts = useAppShortcuts();
+ const host = useKokoHostAdapter();
+ const sessionContext = inject(connectorSessionKey, null);
+ const { onMittEvent } = useKokoTerminalEvents();
+@@ -25,7 +26,7 @@ const {
+   searchAddon,
+   selectionText,
+   zmodem
+-} = useKokoTerminalSocket();
++} = useKokoTerminalSocket((event) => !shortcuts.blocked(event) && shortcuts.matches("terminalSearch", event));
+ const { uploadOpen, fileInfo, confirmUpload, cancelUpload } = zmodem;
+ const tabId = computed(() => unref(sessionContext)?.tabId || "");
+ const suggestionListRef = shallowRef<HTMLElement | null>(null);
+diff --git a/ui/koko/composables/terminal/useTerminalBroadcast.ts b/ui/koko/composables/terminal/useTerminalBroadcast.ts
+new file mode 100644
+index 0000000..717148c
+--- /dev/null
++++ b/ui/koko/composables/terminal/useTerminalBroadcast.ts
+@@ -0,0 +1,139 @@
++import { readonly, shallowReactive, shallowRef } from "vue";
++
++interface BroadcastEndpoint {
++  canSend: (data: string, paste: boolean) => boolean;
++  send: (data: string, paste: boolean) => void;
++}
++
++interface TerminalBroadcast {
++  tabId: string;
++  sourceId: string;
++  targetIds: string[];
++}
++
++const endpoints = shallowReactive(new Map<string, BroadcastEndpoint>());
++const broadcast = shallowRef<TerminalBroadcast | null>(null);
++const failure = shallowRef<{ tabId: string } | null>(null);
++let scopeIsCurrent: (() => boolean) | undefined;
++let inputIsActive: (() => boolean) | undefined;
++let onStop: (() => void) | undefined;
++let dispatching = false;
++
++export function isKokoBroadcastWorkspace(tabId: string) {
++  return broadcast.value?.tabId === tabId;
++}
++
++export function stopKokoTerminalBroadcast(unavailable = false) {
++  if (unavailable && broadcast.value) failure.value = { tabId: broadcast.value.tabId };
++  const cleanup = onStop;
++  onStop = undefined;
++  scopeIsCurrent = undefined;
++  inputIsActive = undefined;
++  broadcast.value = null;
++  cleanup?.();
++}
++
++export function unregisterKokoBroadcastEndpoint(paneId: string) {
++  const group = broadcast.value;
++  if (group && (group.sourceId === paneId || group.targetIds.includes(paneId))) stopKokoTerminalBroadcast(true);
++  endpoints.delete(paneId);
++}
++
++export function registerKokoBroadcastEndpoint(paneId: string, endpoint: BroadcastEndpoint) {
++  unregisterKokoBroadcastEndpoint(paneId);
++  endpoints.set(paneId, endpoint);
++}
++
++export function isKokoBroadcastAvailable(paneId: string) {
++  return endpoints.get(paneId)?.canSend("", false) === true;
++}
++
++export function startKokoTerminalBroadcast(
++  tabId: string,
++  sourceId: string,
++  targetIds: string[],
++  isCurrent: () => boolean,
++  cleanup?: () => void,
++  canDispatch?: () => boolean
++) {
++  const participants = [sourceId, ...targetIds];
++  if (
++    !tabId ||
++    targetIds.length < 1 ||
++    new Set(participants).size !== participants.length ||
++    !isCurrent() ||
++    !participants.every(isKokoBroadcastAvailable)
++  )
++    return false;
++  stopKokoTerminalBroadcast();
++  scopeIsCurrent = isCurrent;
++  inputIsActive = canDispatch;
++  onStop = cleanup;
++  broadcast.value = { tabId, sourceId, targetIds: [...targetIds] };
++  return true;
++}
++
++export function updateKokoBroadcastTargets(targetIds: string[], isCurrent: () => boolean) {
++  const group = broadcast.value;
++  if (!group) return false;
++  if (!targetIds.length) {
++    stopKokoTerminalBroadcast();
++    return true;
++  }
++  const participants = [group.sourceId, ...targetIds];
++  if (
++    new Set(participants).size !== participants.length ||
++    !isCurrent() ||
++    !participants.every(isKokoBroadcastAvailable)
++  )
++    return false;
++  scopeIsCurrent = isCurrent;
++  broadcast.value = { ...group, targetIds: [...targetIds] };
++  return true;
++}
++
++export function validateKokoTerminalBroadcast() {
++  const group = broadcast.value;
++  if (group && (!scopeIsCurrent?.() || ![group.sourceId, ...group.targetIds].every(isKokoBroadcastAvailable))) {
++    stopKokoTerminalBroadcast(true);
++  }
++}
++
++export function setKokoBroadcastSource(paneId: string) {
++  const group = broadcast.value;
++  if (!group || !group.targetIds.includes(paneId) || !scopeIsCurrent?.()) return false;
++  if (![group.sourceId, ...group.targetIds].every(isKokoBroadcastAvailable)) return false;
++  broadcast.value = {
++    ...group,
++    sourceId: paneId,
++    targetIds: group.targetIds.map((id) => (id === paneId ? group.sourceId : id))
++  };
++  return true;
++}
++
++// Only explicit user input enters here. Terminal replies and target writes must stay local.
++export function dispatchKokoBroadcastInput(paneId: string, data: string, paste = false) {
++  const group = broadcast.value;
++  if (dispatching || !group || group.sourceId !== paneId) return "inactive";
++  if (inputIsActive && !inputIsActive()) return "blocked";
++  const recipients = [group.sourceId, ...group.targetIds].map((id) => endpoints.get(id));
++  if (!scopeIsCurrent?.() || recipients.some((endpoint) => !endpoint?.canSend(data, paste))) {
++    stopKokoTerminalBroadcast(true);
++    return "blocked";
++  }
++  dispatching = true;
++  try {
++    for (const endpoint of recipients) endpoint!.send(data, paste);
++    return "sent";
++  } catch {
++    // Sends are not transactional: stop immediately and let the operator inspect every pane.
++    stopKokoTerminalBroadcast(true);
++    return "blocked";
++  } finally {
++    dispatching = false;
++  }
++}
++
++export function useKokoTerminalBroadcast() {
++  return { broadcast: readonly(broadcast), failure: readonly(failure) };
++}
+diff --git a/ui/koko/composables/terminal/useTerminalInput.ts b/ui/koko/composables/terminal/useTerminalInput.ts
+index 47ef3f6..09aac41 100644
+--- a/ui/koko/composables/terminal/useTerminalInput.ts
++++ b/ui/koko/composables/terminal/useTerminalInput.ts
+@@ -25,12 +25,13 @@ export function useKokoTerminalInput(options: {
+   onContextMenu: (event: MouseEvent) => void;
+   getTerminalConfig: () => Partial<ITerminalSettings>;
+   onResize: (size: { cols: number; rows: number }) => void;
+-  onHostKey: (key: string) => void;
+   inputLocked: (data?: string) => boolean;
+   sendHostEvent: (event: string, data: unknown) => void;
+   sendToHost: (event: HOST_MESSAGE_TYPE, data: unknown) => void;
+   sendMittEvent: (event: TerminalMittEvent) => void;
+   validateClipboardText: (direction: ClipboardDirection, text: string) => boolean;
++  matchesSearchShortcut?: (event: KeyboardEvent) => boolean;
++  routeUserInput?: (data: string, paste: boolean) => boolean;
+   onData?: (data: string) => void;
+   onExternalData?: () => void;
+   onKeyEvent?: (event: KeyboardEvent) => boolean | undefined;
+@@ -66,6 +67,7 @@ export function useKokoTerminalInput(options: {
+       return false;
+     }
+     if (!options.validateClipboardText("paste", text)) return false;
++    if (options.routeUserInput?.(text, true)) return true;
+     options.onExternalData?.();
+     socket.send(formatMessage(options.terminalId.value, FORMATTER_MESSAGE_TYPE.TERMINAL_DATA, text));
+     return true;
+@@ -91,7 +93,7 @@ export function useKokoTerminalInput(options: {
+     };
+     const onPaste = (event: ClipboardEvent) => {
+       const text = event.clipboardData?.getData("text/plain") ?? "";
+-      if (options.validateClipboardText("paste", text)) return;
++      if (options.validateClipboardText("paste", text) && !options.routeUserInput?.(text, true)) return;
+       event.preventDefault();
+       event.stopImmediatePropagation();
+     };
+@@ -123,7 +125,39 @@ export function useKokoTerminalInput(options: {
+       () => container.removeEventListener("mouseleave", onMouseLeave)
+     );
+ 
+-    const sendInput = (data: string) => {
++    let keyboardData: string | undefined;
++    let textInputPending = false;
++    if (options.routeUserInput) {
++      // onData also carries device replies and mouse/focus reports. Only keyboard
++      // data and committed text may be broadcast; clipboard input is routed above.
++      const keySubscription = terminal.onKey(({ key }) => {
++        keyboardData = key;
++      });
++      const markTextInput = () => {
++        textInputPending = true;
++      };
++      container.addEventListener("input", markTextInput, true);
++      container.addEventListener("compositionend", markTextInput, true);
++      cleanup.push(() => {
++        keySubscription.dispose();
++        container.removeEventListener("input", markTextInput, true);
++        container.removeEventListener("compositionend", markTextInput, true);
++      });
++    }
++    const sendInput = (data: string, explicitUserInput = false) => {
++      const userInput =
++        explicitUserInput ||
++        keyboardData === data ||
++        (textInputPending &&
++          data.length > 0 &&
++          (data === "\x7f" ||
++            data === "\x08" ||
++            Array.from(data).every((char) => char.charCodeAt(0) >= 32 && char.charCodeAt(0) !== 127)));
++      keyboardData = undefined;
++      if (userInput) {
++        textInputPending = false;
++        if (options.routeUserInput?.(data, false)) return;
++      }
+       const socket = options.socket.value;
+       if (!socket || options.inputLocked(data) || !options.isSocketOpen(socket)) return;
+       options.lastSendTime.value = new Date();
+@@ -139,7 +173,7 @@ export function useKokoTerminalInput(options: {
+       if (isZmodemInterrupt) options.abortZmodem();
+       options.sendToHost(HOST_MESSAGE_TYPE.INPUT_ACTIVE, "");
+     };
+-    terminal.onData(sendInput);
++    terminal.onData((data) => sendInput(data));
+     terminal.onResize(options.onResize);
+     let dragging = false;
+     let lastCopied = "";
+@@ -185,18 +219,10 @@ export function useKokoTerminalInput(options: {
+       const customResult = options.onKeyEvent?.(event);
+       if (customResult !== undefined) return customResult;
+       if (event.key === KeyboardKey.Enter && event.isComposing) return false;
+-      if (
+-        event.altKey &&
+-        event.shiftKey &&
+-        (event.key === KeyboardKey.ArrowRight || event.key === KeyboardKey.ArrowLeft)
+-      ) {
+-        options.onHostKey(event.key);
+-        return false;
+-      }
+-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === KeyboardKey.F) {
++      if (options.matchesSearchShortcut?.(event)) {
+         if (event.type === "keydown") {
+-          options.sendMittEvent(TerminalMittEvent.OpenSearch);
+           event.preventDefault();
++          if (!event.repeat) options.sendMittEvent(TerminalMittEvent.OpenSearch);
+         }
+         return false;
+       }
+@@ -210,7 +236,7 @@ export function useKokoTerminalInput(options: {
+       if (isTerminalInterruptChord(event)) {
+         if (event.type === "keydown") {
+           event.preventDefault();
+-          sendInput("\x03");
++          sendInput("\x03", true);
+         }
+         return false;
+       }
+diff --git a/ui/koko/composables/terminal/useTerminalSocket.ts b/ui/koko/composables/terminal/useTerminalSocket.ts
+index d07f0ab..6ce01b2 100644
+--- a/ui/koko/composables/terminal/useTerminalSocket.ts
++++ b/ui/koko/composables/terminal/useTerminalSocket.ts
+@@ -31,6 +31,11 @@ import { useKokoTerminalBinaryHandler } from "#koko/composables/terminal/useTerm
+ import { useKokoTerminalCommandSuggestions } from "#koko/composables/terminal/useTerminalCommandSuggestions";
+ import { useKokoTerminalEvents } from "#koko/composables/terminal/useTerminalEvents";
+ import { useKokoTerminalHeartbeat } from "#koko/composables/terminal/useTerminalHeartbeat";
++import {
++  dispatchKokoBroadcastInput,
++  registerKokoBroadcastEndpoint,
++  unregisterKokoBroadcastEndpoint
++} from "#koko/composables/terminal/useTerminalBroadcast";
+ import { useKokoTerminalInput } from "#koko/composables/terminal/useTerminalInput";
+ import {
+   createKokoTerminalMessageHandlers,
+@@ -61,7 +66,7 @@ const isSocketOpen = (socket: WebSocket) => socket.readyState === WebSocket.OPEN
+ const isXtermAddonDisposeError = (error: unknown) =>
+   error instanceof Error && error.message.includes("Could not dispose an addon that has not been loaded");
+ 
+-export const useKokoTerminalSocket = () => {
++export const useKokoTerminalSocket = (matchesSearchShortcut?: (event: KeyboardEvent) => boolean) => {
+   const isMobile = useMobile();
+   let stopRendererWatch: (() => void) | undefined;
+   const toast = useToast();
+@@ -186,11 +191,6 @@ export const useKokoTerminalSocket = () => {
+     );
+   }, 200);
+ 
+-  const debouncedSendHostKey = useDebounceFn((key: string) => {
+-    if (key === "ArrowRight") sendToHost(HOST_MESSAGE_TYPE.KEYEVENT, "alt+shift+right");
+-    if (key === "ArrowLeft") sendToHost(HOST_MESSAGE_TYPE.KEYEVENT, "alt+shift+left");
+-  }, 500);
+-
+   const terminalInputLocked = (data = "") => {
+     if (unref(sessionCtxRef)?.wsQuery?.type === "monitor") return true;
+     const paneId = unref(sessionCtxRef)?.tabId || "";
+@@ -201,6 +201,8 @@ export const useKokoTerminalSocket = () => {
+     return Boolean(paneId && isKokoTerminalAiBusy(paneId));
+   };
+   const sendSuggestionData = (data: string) => {
++    const routed = dispatchKokoBroadcastInput(unref(sessionCtxRef)?.tabId || "", data);
++    if (routed !== "inactive") return routed === "sent";
+     const socket = socketRef.value;
+     if (!socket || !isSocketOpen(socket) || terminalInputLocked() || terminalAiBusy() || zmodem.isActiveSession())
+       return false;
+@@ -251,7 +253,6 @@ export const useKokoTerminalSocket = () => {
+     onContextMenu: openContextMenu,
+     getTerminalConfig: () => terminalSettingsStore.getConfig,
+     onResize: debouncedResize,
+-    onHostKey: debouncedSendHostKey,
+     inputLocked: terminalInputLocked,
+     sendHostEvent,
+     sendToHost,
+@@ -259,7 +260,10 @@ export const useKokoTerminalSocket = () => {
+     validateClipboardText,
+     onData: commandSuggestions.handleData,
+     onExternalData: commandSuggestions.invalidate,
+-    onKeyEvent: commandSuggestions.handleKeyEvent
++    matchesSearchShortcut,
++    onKeyEvent: commandSuggestions.handleKeyEvent,
++    routeUserInput: (data, paste) =>
++      dispatchKokoBroadcastInput(unref(sessionCtxRef)?.tabId || "", data, paste) !== "inactive"
+   });
+ 
+   let lastMessage = "";
+@@ -318,6 +322,22 @@ export const useKokoTerminalSocket = () => {
+           terminal: terminalRef.value || undefined
+         });
+         registerKokoTerminalDataSender(tabId, sendExternalTerminalData);
++        registerKokoBroadcastEndpoint(tabId, {
++          canSend: (data, paste) =>
++            unref(sessionCtxRef)?.terminalProfile?.protocol === "ssh" &&
++            socketRef.value === socket &&
++            Boolean(terminalRef.value) &&
++            isSocketOpen(socket) &&
++            !terminalInputLocked() &&
++            !terminalAiBusy() &&
++            !zmodem.isActiveSession() &&
++            (!paste || validateClipboardText("paste", data)),
++          send: (data, paste) => {
++            commandSuggestions.invalidate();
++            if (paste) terminalRef.value!.paste(data);
++            else if (!sendSuggestionData(data)) throw new Error("Terminal input unavailable");
++          }
++        });
+         registerKokoTerminalAiSession(tabId, socket, id);
+         registerKokoLinuxMetricsSession(tabId, { socket, terminalId: id });
+       }
+@@ -378,6 +398,7 @@ export const useKokoTerminalSocket = () => {
+ 
+     const handleSocketClose = (event: CloseEvent) => {
+       heartbeat.stop();
++      if (paneId) unregisterKokoBroadcastEndpoint(paneId);
+       zmodem.abortActiveSession();
+       if (paneId) disconnectKokoTerminalAiSession(paneId, socket);
+       const detail = describeTerminalClose(event, serverCloseReason, navigator.onLine);
+@@ -516,6 +537,7 @@ export const useKokoTerminalSocket = () => {
+     const tabId = unref(sessionCtxRef)?.tabId;
+     if (tabId) {
+       unregisterKokoTerminalDataSender(tabId);
++      unregisterKokoBroadcastEndpoint(tabId);
+       unregisterKokoTerminalSession(tabId);
+       unregisterKokoTerminalAiSession(tabId, socketRef.value);
+       unregisterKokoLinuxMetricsSession(tabId, socketRef.value);
+diff --git a/ui/koko/tests/terminal/terminal.test.ts b/ui/koko/tests/terminal/terminal.test.ts
+index 10289d8..474b8ca 100644
+--- a/ui/koko/tests/terminal/terminal.test.ts
++++ b/ui/koko/tests/terminal/terminal.test.ts
+@@ -120,7 +120,6 @@ it("blocks denied copy and paste events before xterm handles them", () => {
+     onContextMenu,
+     getTerminalConfig: vi.fn(() => ({ fontFamily: "monospace" })),
+     onResize: vi.fn(),
+-    onHostKey: vi.fn(),
+     inputLocked: vi.fn(() => false),
+     sendHostEvent: vi.fn(),
+     sendToHost: vi.fn(),
+@@ -179,7 +178,6 @@ it("keeps xterm focused while reporting content after mouse leave", () => {
+     onContextMenu: vi.fn(),
+     getTerminalConfig: vi.fn(() => ({})),
+     onResize: vi.fn(),
+-    onHostKey: vi.fn(),
+     inputLocked: vi.fn(() => false),
+     sendHostEvent,
+     sendToHost: vi.fn(),
+@@ -215,6 +213,8 @@ function keyEvent(partial: Partial<KeyboardEvent> = {}) {
+ function startContextMenuInput(overrides: {
+   getTerminalConfig: () => { quickPaste?: string; ctrlCAsCtrlZ?: string };
+   terminal?: Terminal;
++  routeUserInput?: (data: string, paste: boolean) => boolean;
++  matchesSearchShortcut?: (event: KeyboardEvent) => boolean;
+   socket?: { send: ReturnType<typeof vi.fn> } | null;
+   isSocketOpen?: () => boolean;
+   inputLocked?: (data?: string) => boolean;
+@@ -227,8 +227,10 @@ function startContextMenuInput(overrides: {
+   const send = overrides.socket?.send ?? vi.fn();
+   const getSelection = overrides.getSelection ?? (() => "");
+   const abortZmodem = vi.fn();
++  const sendMittEvent = vi.fn();
+   let onData!: (data: string) => void;
+   let onSelectionChange!: () => void;
++  let onKey: (event: { key: string }) => void = () => {};
+   let keyHandler: (event: KeyboardEvent) => boolean = () => true;
+   const input = useKokoTerminalInput({
+     container: shallowRef(container as HTMLElement),
+@@ -245,6 +247,10 @@ function startContextMenuInput(overrides: {
+           onData: (handler: (data: string) => void) => {
+             onData = handler;
+           },
++          onKey: (handler: typeof onKey) => {
++            onKey = handler;
++            return { dispose: vi.fn() };
++          },
+           onResize: vi.fn(),
+           onSelectionChange: (handler: () => void) => {
+             onSelectionChange = handler;
+@@ -263,12 +269,13 @@ function startContextMenuInput(overrides: {
+     onContextMenu,
+     getTerminalConfig: vi.fn(overrides.getTerminalConfig),
+     onResize: vi.fn(),
+-    onHostKey: vi.fn(),
+     inputLocked: overrides.inputLocked ?? (() => false),
+     sendHostEvent: vi.fn(),
+     sendToHost: vi.fn(),
+-    sendMittEvent: vi.fn(),
+-    validateClipboardText: vi.fn(overrides.validateClipboardText ?? (() => true))
++    sendMittEvent,
++    validateClipboardText: vi.fn(overrides.validateClipboardText ?? (() => true)),
++    routeUserInput: overrides.routeUserInput,
++    matchesSearchShortcut: overrides.matchesSearchShortcut
+   });
+   input.start();
+   return {
+@@ -278,8 +285,10 @@ function startContextMenuInput(overrides: {
+     send,
+     onData,
+     onSelectionChange,
++    onKey: (key: string) => onKey({ key }),
+     keyHandler: (event: KeyboardEvent) => keyHandler(event),
+-    abortZmodem
++    abortZmodem,
++    sendMittEvent
+   };
+ }
+ 
+@@ -876,3 +885,63 @@ it("aborts zmodem upload when the file exceeds the size cap", async () => {
+   expect(onAbortSession).toHaveBeenCalledTimes(1);
+   expect(addErrorToast).toHaveBeenCalledTimes(1);
+ });
++
++it("routes only keyboard and committed text for broadcast while keeping terminal replies local", () => {
++  const routeUserInput = vi.fn(() => true);
++  const { input, send, onData, onKey, container, keyHandler } = startContextMenuInput({
++    getTerminalConfig: () => ({}),
++    routeUserInput
++  });
++  onData("\x1b[?1;2c");
++  onData("\x1b[I");
++  onData("\x1b[<0;12;5M");
++  expect(routeUserInput).not.toHaveBeenCalled();
++  expect(send).toHaveBeenCalledTimes(3);
++  for (const key of ["a", "\r", "\x04", "\x1a", "\x1b[A"]) {
++    onKey(key);
++    onData(key);
++    expect(routeUserInput).toHaveBeenLastCalledWith(key, false);
++  }
++  container.dispatchEvent(new Event("compositionend"));
++  onData("\x1b[0n");
++  onData("中文");
++  expect(routeUserInput).toHaveBeenLastCalledWith("中文", false);
++  container.dispatchEvent(new Event("input"));
++  onData("\x7f");
++  expect(routeUserInput).toHaveBeenLastCalledWith("\x7f", false);
++  keyHandler(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, cancelable: true }));
++  expect(routeUserInput).toHaveBeenLastCalledWith("\x03", false);
++  expect(send).toHaveBeenCalledTimes(4);
++  input.stop();
++});
++
++it("routes raw native and quick paste once so each recipient can apply its own paste mode", async () => {
++  const routeUserInput = vi.fn(() => true);
++  const { input, send, container } = startContextMenuInput({
++    getTerminalConfig: () => ({}),
++    routeUserInput
++  });
++  const data = new DataTransfer();
++  data.setData("text/plain", "line1\nline2");
++  const event = new ClipboardEvent("paste", { clipboardData: data, cancelable: true });
++  container.dispatchEvent(event);
++  expect(event.defaultPrevented).toBe(true);
++  expect(routeUserInput).toHaveBeenCalledExactlyOnceWith("line1\nline2", true);
++  await input.pasteClipboard();
++  expect(routeUserInput).toHaveBeenLastCalledWith("clipped", true);
++  expect(send).not.toHaveBeenCalled();
++  input.stop();
++});
++
++it("uses the configured terminal search chord and releases the old chord", () => {
++  const context = startContextMenuInput({
++    getTerminalConfig: () => ({}),
++    matchesSearchShortcut: (event) => event.ctrlKey && event.altKey && event.key === "f"
++  });
++  expect(context.keyHandler(keyEvent({ key: "f", ctrlKey: true }))).toBe(true);
++  expect(context.keyHandler(keyEvent({ key: "f", ctrlKey: true, altKey: true }))).toBe(false);
++  expect(context.sendMittEvent).toHaveBeenCalledOnce();
++  context.keyHandler(keyEvent({ key: "f", ctrlKey: true, altKey: true, repeat: true }));
++  expect(context.sendMittEvent).toHaveBeenCalledOnce();
++  context.input.stop();
++});
+diff --git a/ui/koko/tests/terminal/terminalBroadcast.test.ts b/ui/koko/tests/terminal/terminalBroadcast.test.ts
+new file mode 100644
+index 0000000..14d7f49
+--- /dev/null
++++ b/ui/koko/tests/terminal/terminalBroadcast.test.ts
+@@ -0,0 +1,188 @@
++import { afterEach, expect, it, vi } from "vitest";
++import {
++  dispatchKokoBroadcastInput,
++  registerKokoBroadcastEndpoint,
++  setKokoBroadcastSource,
++  startKokoTerminalBroadcast,
++  stopKokoTerminalBroadcast,
++  unregisterKokoBroadcastEndpoint,
++  updateKokoBroadcastTargets,
++  useKokoTerminalBroadcast,
++  validateKokoTerminalBroadcast
++} from "#koko/composables/terminal/useTerminalBroadcast";
++
++const ids = Array.from({ length: 12 }, (_, index) => `pane-${index}`);
++const { broadcast } = useKokoTerminalBroadcast();
++afterEach(() => {
++  stopKokoTerminalBroadcast();
++  ids.forEach(unregisterKokoBroadcastEndpoint);
++});
++function endpoint(id: string, canSend = (_data: string, _paste: boolean) => true) {
++  const send = vi.fn();
++  registerKokoBroadcastEndpoint(id, { canSend, send });
++  return send;
++}
++
++it("starts only with an explicit, unique selection and available endpoints", () => {
++  endpoint(ids[0]!);
++  endpoint(ids[1]!);
++  expect(startKokoTerminalBroadcast("tab", ids[0]!, [], () => true)).toBe(false);
++  expect(startKokoTerminalBroadcast("tab", ids[0]!, [ids[0]!], () => true)).toBe(false);
++  expect(startKokoTerminalBroadcast("tab", ids[0]!, [ids[1]!, ids[1]!], () => true)).toBe(false);
++  expect(startKokoTerminalBroadcast("tab", ids[0]!, [ids[2]!], () => true)).toBe(false);
++  expect(startKokoTerminalBroadcast("tab", ids[0]!, [ids[1]!], () => false)).toBe(false);
++  expect(broadcast.value).toBeNull();
++});
++
++it("sends keyboard data, control bytes and paste to nine targets exactly once", () => {
++  const sends = ids.map((id) => endpoint(id));
++  expect(startKokoTerminalBroadcast("tab", ids[0]!, ids.slice(1, 10), () => true)).toBe(true);
++  for (const data of ["pwd", "\r", "\x03", "\x04", "\x1a", "\x1b[A", "中文"]) {
++    expect(dispatchKokoBroadcastInput(ids[0]!, data)).toBe("sent");
++    sends.slice(0, 10).forEach((send) => expect(send).toHaveBeenLastCalledWith(data, false));
++  }
++  expect(dispatchKokoBroadcastInput(ids[0]!, "line one\nline two", true)).toBe("sent");
++  sends.slice(0, 10).forEach((send) => expect(send).toHaveBeenLastCalledWith("line one\nline two", true));
++  sends.slice(10).forEach((send) => expect(send).not.toHaveBeenCalled());
++  expect(dispatchKokoBroadcastInput(ids[1]!, "local")).toBe("inactive");
++  expect(setKokoBroadcastSource(ids[1]!)).toBe(true);
++  expect(dispatchKokoBroadcastInput(ids[0]!, "local")).toBe("inactive");
++  expect(dispatchKokoBroadcastInput(ids[1]!, "new source")).toBe("sent");
++  sends.slice(0, 10).forEach((send) => expect(send).toHaveBeenCalledTimes(9));
++  stopKokoTerminalBroadcast();
++  expect(dispatchKokoBroadcastInput(ids[1]!, "local")).toBe("inactive");
++});
++
++it("checks every target before sending any input when a target denies paste or is locked", () => {
++  const source = endpoint(ids[0]!);
++  let locked = false;
++  const target = endpoint(ids[1]!, (_data, paste) => !locked && !paste);
++  startKokoTerminalBroadcast("tab", ids[0]!, [ids[1]!], () => true);
++  expect(dispatchKokoBroadcastInput(ids[0]!, "secret", true)).toBe("blocked");
++  expect(source).not.toHaveBeenCalled();
++  expect(target).not.toHaveBeenCalled();
++  expect(broadcast.value).toBeNull();
++  startKokoTerminalBroadcast("tab", ids[0]!, [ids[1]!], () => true);
++  locked = true;
++  expect(dispatchKokoBroadcastInput(ids[0]!, "\r")).toBe("blocked");
++  expect(source).not.toHaveBeenCalled();
++});
++
++it("stops on tab/scope changes and endpoint removal or replacement without rejoining", () => {
++  endpoint(ids[0]!);
++  endpoint(ids[1]!);
++  let current = true;
++  startKokoTerminalBroadcast("tab", ids[0]!, [ids[1]!], () => current);
++  current = false;
++  validateKokoTerminalBroadcast();
++  expect(broadcast.value).toBeNull();
++  current = true;
++  startKokoTerminalBroadcast("tab", ids[0]!, [ids[1]!], () => current);
++  unregisterKokoBroadcastEndpoint(ids[1]!);
++  expect(broadcast.value).toBeNull();
++  endpoint(ids[1]!);
++  expect(broadcast.value).toBeNull();
++  startKokoTerminalBroadcast("tab", ids[0]!, [ids[1]!], () => current);
++  endpoint(ids[1]!);
++  expect(broadcast.value).toBeNull();
++});
++
++it("does not recursively relay target paste and stops after a send failure", () => {
++  const nested: string[] = [];
++  for (const id of ids.slice(0, 3))
++    registerKokoBroadcastEndpoint(id, {
++      canSend: () => true,
++      send: (data, paste) => {
++        nested.push(dispatchKokoBroadcastInput(id, data, paste));
++      }
++    });
++  startKokoTerminalBroadcast("tab", ids[0]!, ids.slice(1, 3), () => true);
++  expect(dispatchKokoBroadcastInput(ids[0]!, "paste", true)).toBe("sent");
++  expect(nested).toEqual(["inactive", "inactive", "inactive"]);
++  stopKokoTerminalBroadcast();
++  registerKokoBroadcastEndpoint(ids[1]!, {
++    canSend: () => true,
++    send: () => {
++      throw new Error("closed");
++    }
++  });
++  const last = endpoint(ids[2]!);
++  startKokoTerminalBroadcast("tab", ids[0]!, ids.slice(1, 3), () => true);
++  expect(dispatchKokoBroadcastInput(ids[0]!, "x")).toBe("blocked");
++  expect(last).not.toHaveBeenCalled();
++  expect(broadcast.value).toBeNull();
++});
++
++it.each(["manual", "disconnect", "blocked", "scope"])("runs layout cleanup once on %s stop", (reason) => {
++  let available = true;
++  let current = true;
++  endpoint(ids[0]!, () => available);
++  endpoint(ids[1]!, () => available);
++  const cleanup = vi.fn(() => expect(broadcast.value).toBeNull());
++  startKokoTerminalBroadcast("tab", ids[0]!, [ids[1]!], () => current, cleanup);
++  expect(setKokoBroadcastSource(ids[1]!)).toBe(true);
++  expect(cleanup).not.toHaveBeenCalled();
++  if (reason === "disconnect") unregisterKokoBroadcastEndpoint(ids[0]!);
++  else if (reason === "blocked") {
++    available = false;
++    dispatchKokoBroadcastInput(ids[1]!, "x");
++  } else if (reason === "scope") {
++    current = false;
++    validateKokoTerminalBroadcast();
++  } else stopKokoTerminalBroadcast();
++  stopKokoTerminalBroadcast();
++  expect(cleanup).toHaveBeenCalledOnce();
++});
++
++it("keeps a hidden broadcast intact and resumes input only when its workspace is active", () => {
++  let active = true;
++  const source = endpoint(ids[0]!);
++  const target = endpoint(ids[1]!);
++  const unrelated = endpoint(ids[2]!);
++  const cleanup = vi.fn();
++  startKokoTerminalBroadcast(
++    "tab",
++    ids[0]!,
++    [ids[1]!],
++    () => true,
++    cleanup,
++    () => active
++  );
++  active = false;
++  validateKokoTerminalBroadcast();
++  expect(dispatchKokoBroadcastInput(ids[0]!, "hidden input")).toBe("blocked");
++  expect(dispatchKokoBroadcastInput(ids[2]!, "new tab")).toBe("inactive");
++  expect(broadcast.value?.targetIds).toEqual([ids[1]!]);
++  expect(source).not.toHaveBeenCalled();
++  expect(target).not.toHaveBeenCalled();
++  expect(unrelated).not.toHaveBeenCalled();
++  expect(cleanup).not.toHaveBeenCalled();
++  active = true;
++  expect(dispatchKokoBroadcastInput(ids[0]!, "\x03")).toBe("sent");
++  expect(target).toHaveBeenCalledExactlyOnceWith("\x03", false);
++});
++
++it("updates targets without ending the broadcast and stops when the last target is removed", () => {
++  const source = endpoint(ids[0]!);
++  const removed = endpoint(ids[1]!);
++  const added = endpoint(ids[2]!);
++  const cleanup = vi.fn();
++  startKokoTerminalBroadcast("tab", ids[0]!, [ids[1]!], () => true, cleanup);
++  expect(updateKokoBroadcastTargets([ids[1]!, ids[2]!], () => true)).toBe(true);
++  expect(dispatchKokoBroadcastInput(ids[0]!, "first")).toBe("sent");
++  expect(removed).toHaveBeenCalledExactlyOnceWith("first", false);
++  expect(added).toHaveBeenCalledExactlyOnceWith("first", false);
++  expect(updateKokoBroadcastTargets([ids[2]!], () => true)).toBe(true);
++  expect(updateKokoBroadcastTargets([ids[2]!, ids[2]!], () => true)).toBe(false);
++  expect(updateKokoBroadcastTargets([ids[0]!], () => true)).toBe(false);
++  expect(updateKokoBroadcastTargets([ids[3]!], () => true)).toBe(false);
++  expect(updateKokoBroadcastTargets([ids[1]!], () => false)).toBe(false);
++  expect(dispatchKokoBroadcastInput(ids[0]!, "second")).toBe("sent");
++  expect(removed).toHaveBeenCalledTimes(1);
++  expect(added).toHaveBeenLastCalledWith("second", false);
++  expect(source).toHaveBeenCalledTimes(2);
++  expect(cleanup).not.toHaveBeenCalled();
++  expect(updateKokoBroadcastTargets([], () => true)).toBe(true);
++  expect(cleanup).toHaveBeenCalledOnce();
++  expect(broadcast.value).toBeNull();
++});
+diff --git a/ui/layouts/connect.vue b/ui/layouts/connect.vue
+index efebfc8..fce898a 100644
+--- a/ui/layouts/connect.vue
++++ b/ui/layouts/connect.vue
+@@ -6,6 +6,7 @@ const route = useRoute();
+ const { isMacOS } = usePlatform();
+ const { focusMode, nativeFullscreen } = useWorkspaceTabs();
+ useWorkspaceFullscreenShortcuts();
++useWorkspaceSessionShortcuts();
+ const isSessionWindow = computed(() => route.path.startsWith("/session/"));
+ const showSessionTabs = computed(() => shouldShowSessionTabStrip(route.path, route.query));
+ const showSessionTabChrome = computed(() => showSessionTabs.value && !focusMode.value);
+diff --git a/ui/layouts/default.vue b/ui/layouts/default.vue
+index 1304447..61c62e1 100644
+--- a/ui/layouts/default.vue
++++ b/ui/layouts/default.vue
+@@ -8,6 +8,7 @@ import {
+   SettingsAppearancePage,
+   SettingsApplicationPage,
+   SettingsGeneralPage,
++  SettingsShortcutsPage,
+   SettingsUserPage
+ } from "~/composables/loadSettingsSection";
+ import { desktopInvoke, desktopListen, desktopWindow } from "~/shared/desktop/bridge";
+@@ -18,9 +19,15 @@ const AiOverlayPanel = defineAsyncComponent(() => import("~/components/RightPane
+ const { initialTheme, listenOSThemeChange } = useThemeAdapter();
+ const { isMacOS, isWindows } = usePlatform();
+ const { activeWorkspaceMode, uiWorkspaceMode, isUtilityRoute, isVideoPlayerRoute } = useWorkspaceMode();
+-const { activeTabId, closeSession, enterFocusMode, exitFocusMode, focusMode, openLocalShell, registerSessionDisposer } =
+-  useWorkspaceTabs();
++const { exitFocusMode, focusMode, openLocalShell, registerSessionDisposer } = useWorkspaceTabs();
+ useWorkspaceFullscreenShortcuts();
++const shortcuts = useAppShortcuts();
++useWorkspaceSessionShortcuts(
++  () => activeWorkspaceMode.value === "assets",
++  () => {
++    void openAssetWorkspace(openLocalShell);
++  }
++);
+ const { registerKokoTicketProvider } = useWorkspaceConnectors();
+ const userInfoStore = useUserInfoStore();
+ const { loggedIn, currentUser } = storeToRefs(userInfoStore);
+@@ -52,6 +59,7 @@ const settingsSectionPages = {
+   general: SettingsGeneralPage,
+   appearance: SettingsAppearancePage,
+   application: SettingsApplicationPage,
++  shortcuts: SettingsShortcutsPage,
+   about: SettingsAboutPage
+ } as const;
+ const activeSettingsPage = computed(() => settingsSectionPages[activeSettingsSection.value] || SettingsAboutPage);
+@@ -128,19 +136,15 @@ const stopEscapeHold = (event: KeyboardEvent) => {
+   if (event.key === "Escape") clearEscapeHold();
+ };
+ 
+-const handleOpenLocalShellShortcut = (event: KeyboardEvent) => {
+-  if (!isDesktopRuntime() || isWorkspaceTourActive() || event.repeat || event.altKey || event.shiftKey) return;
+-
+-  const usesPrimaryModifier = isMacOS.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+-  if (!usesPrimaryModifier || event.code !== "KeyT") return;
+-
+-  event.preventDefault();
+-  event.stopImmediatePropagation();
+-  void openAssetWorkspace(openLocalShell);
+-};
+-
+ const handleChromeShortcut = (event: KeyboardEvent) => {
+-  if (isWorkspaceTourActive() || event.defaultPrevented || event.repeat) return;
++  if (shortcuts.blocked(event)) return;
++  if (shortcuts.matches("rightPanel", event)) {
++    event.preventDefault();
++    event.stopImmediatePropagation();
++    if (!event.repeat) toggleRightPanel();
++    return;
++  }
++  if (event.repeat) return;
+ 
+   const usesPrimaryModifier = isMacOS.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+   if (!usesPrimaryModifier) return;
+@@ -155,70 +159,15 @@ const handleChromeShortcut = (event: KeyboardEvent) => {
+     if (!isDesktopRuntime()) return;
+     event.preventDefault();
+     void navigateTo(localePath("videoplayer"));
+-    return;
+-  }
+-
+-  if (event.altKey && !event.shiftKey && event.code === "Digit2") {
+-    event.preventDefault();
+-    toggleRightPanel();
+   }
+ };
+ 
+-const handleWorkspaceModeShortcut = (event: KeyboardEvent) => {
+-  if (isWorkspaceTourActive()) {
+-    event.preventDefault();
+-    event.stopImmediatePropagation();
+-    return;
+-  }
+-
+-  if (
+-    !event.defaultPrevented &&
+-    !event.repeat &&
+-    event.altKey &&
+-    event.shiftKey &&
+-    !event.ctrlKey &&
+-    !event.metaKey &&
+-    event.code === "KeyW" &&
+-    !isDesktopRuntime() &&
+-    activeWorkspaceMode.value === "assets" &&
+-    !settingsOpen.value &&
+-    activeTabId.value
+-  ) {
+-    event.preventDefault();
+-    event.stopPropagation();
+-    void closeSession(activeTabId.value);
+-    return;
+-  }
+-
+-  const usesPrimaryModifier = isMacOS.value ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+-  if (event.repeat || event.altKey || !event.shiftKey || !usesPrimaryModifier || !activeTabId.value) return;
+-  if (event.code !== "KeyP") return;
+-
+-  event.preventDefault();
+-  event.stopPropagation();
+-  if (focusMode.value) void exitFocusMode();
+-  else enterFocusMode(activeTabId.value);
+-};
+-
+ const handleDesktopMenuCommand = (command: string) => {
+   if (command === "open-local-shell") {
+     void openAssetWorkspace(openLocalShell);
+     return;
+   }
+ 
+-  if (command === "close-current-tab") {
+-    if (activeWorkspaceMode.value === "assets" && !settingsOpen.value && activeTabId.value) {
+-      void closeSession(activeTabId.value);
+-    }
+-    return;
+-  }
+-
+-  if (command === "toggle-focus-mode") {
+-    if (focusMode.value) void exitFocusMode();
+-    else if (activeTabId.value) enterFocusMode(activeTabId.value);
+-    return;
+-  }
+-
+   if (command === "toggle-left-panel") {
+     setSidebarCollapsed(!sidebarCollapsed.value);
+     return;
+@@ -280,9 +229,7 @@ const syncTrayRecentConnections = () => {
+ };
+ 
+ useEventListener(window, "keydown", startEscapeHold, { capture: true });
+-useEventListener(window, "keydown", handleOpenLocalShellShortcut, { capture: true });
+-useEventListener(window, "keydown", handleChromeShortcut);
+-useEventListener(window, "keydown", handleWorkspaceModeShortcut, { capture: true });
++useEventListener(window, "keydown", handleChromeShortcut, { capture: true });
+ useEventListener(window, "keyup", stopEscapeHold, { capture: true });
+ useEventListener(window, "blur", clearEscapeHold);
+ 
+diff --git a/ui/pages/setting/shortcuts.vue b/ui/pages/setting/shortcuts.vue
+new file mode 100644
+index 0000000..f736705
+--- /dev/null
++++ b/ui/pages/setting/shortcuts.vue
+@@ -0,0 +1,253 @@
++<script setup lang="ts">
++import type { ShortcutId } from "~/shared/shortcuts";
++import { desktopInvoke } from "~/shared/desktop/bridge";
++import {
++  conflictingShortcut,
++  defaultShortcut,
++  isReservedShortcut,
++  shortcutDefinitions,
++  shortcutFromEvent,
++  shortcutLabel
++} from "~/shared/shortcuts";
++
++const { t } = useI18n();
++const { shortcutOverrides, setShortcutOverrides, sessionDigitShortcuts, setSessionDigitShortcuts, isHydrated } =
++  useSettingManager();
++const { label, environment } = useAppShortcuts();
++const search = ref("");
++const recording = ref<ShortcutId | null>(null);
++const recordingReady = ref(false);
++const draft = ref<string | null>(null);
++const error = ref("");
++const resetAllOpen = ref(false);
++const toast = useToast();
++const definitions = computed(() =>
++  shortcutDefinitions.filter(
++    (definition) =>
++      (!("desktopOnly" in definition) || environment.value.desktop) &&
++      `${t(`Shortcuts.Actions.${definition.id}`)} ${label(definition.id)}`
++        .toLocaleLowerCase()
++        .includes(search.value.trim().toLocaleLowerCase())
++  )
++);
++
++function validation(id: ShortcutId, binding: string) {
++  if (isReservedShortcut(binding, id, environment.value)) return t("Shortcuts.Reserved");
++  const conflict = conflictingShortcut(id, binding, shortcutOverrides.value, environment.value);
++  return conflict ? t("Shortcuts.Conflict", { action: t(`Shortcuts.Actions.${conflict}`) }) : "";
++}
++
++async function startRecording(id: ShortcutId) {
++  draft.value = null;
++  error.value = "";
++  recordingReady.value = false;
++  recording.value = id;
++  try {
++    if (environment.value.desktop) await desktopInvoke("set_shortcut_recording", { enabled: true });
++    recordingReady.value = Boolean(recording.value);
++  } catch {
++    error.value = t("Shortcuts.RecordingFailed");
++  }
++}
++
++function stopRecording() {
++  recording.value = null;
++  recordingReady.value = false;
++  if (environment.value.desktop) void desktopInvoke("set_shortcut_recording", { enabled: false });
++}
++
++useEventListener(
++  window,
++  "keydown",
++  (event: KeyboardEvent) => {
++    if (!recording.value) return;
++    if (
++      !event.ctrlKey &&
++      !event.metaKey &&
++      !event.altKey &&
++      (event.key === "Tab" ||
++        (event.target instanceof Element && event.target.closest("button") && ["Enter", " "].includes(event.key)))
++    )
++      return;
++    event.preventDefault();
++    event.stopImmediatePropagation();
++    if (event.key === "Escape") {
++      stopRecording();
++      return;
++    }
++    if (!recordingReady.value || event.repeat || event.isComposing) return;
++    if (["Control", "Meta", "Alt", "Shift", "AltGraph"].includes(event.key)) return;
++    const binding = shortcutFromEvent(event, environment.value.mac);
++    draft.value = binding;
++    error.value = binding ? validation(recording.value, binding) : t("Shortcuts.ModifierRequired");
++  },
++  { capture: true }
++);
++
++useEventListener(
++  window,
++  "keyup",
++  (event: KeyboardEvent) => {
++    if (!recording.value) return;
++    event.stopImmediatePropagation();
++  },
++  { capture: true }
++);
++
++function save() {
++  if (!recording.value || !draft.value) return;
++  error.value = validation(recording.value, draft.value);
++  if (error.value) return;
++  setShortcutOverrides({ ...shortcutOverrides.value, [recording.value]: draft.value });
++  stopRecording();
++}
++
++function restore(id: ShortcutId) {
++  const restored = { ...shortcutOverrides.value };
++  delete restored[id];
++  const defaults =
++    id === "closeTab" && environment.value.desktop
++      ? [defaultShortcut(id, environment.value), "Alt+Shift+KeyW"]
++      : [defaultShortcut(id, environment.value)];
++  const message = defaults.map((binding) => validation(id, binding)).find(Boolean);
++  if (message) {
++    toast.add({ title: message, color: "error" });
++    return;
++  }
++  setShortcutOverrides(restored);
++}
++
++function resetAll() {
++  setShortcutOverrides({});
++  setSessionDigitShortcuts(true);
++  resetAllOpen.value = false;
++}
++
++onBeforeUnmount(stopRecording);
++</script>
++
++<template>
++  <div class="space-y-4">
++    <div class="flex flex-wrap items-center justify-between gap-3">
++      <UInput
++        v-model="search"
++        size="sm"
++        icon="i-lucide-search"
++        :placeholder="t('Shortcuts.Search')"
++        :aria-label="t('Shortcuts.Search')"
++        class="w-full sm:w-72"
++      />
++      <UButton
++        :label="t('Shortcuts.ResetAll')"
++        size="sm"
++        icon="i-lucide-undo-2"
++        color="neutral"
++        variant="outline"
++        :disabled="!isHydrated"
++        @click="resetAllOpen = true"
++      />
++    </div>
++    <p class="text-xs leading-5 text-muted">{{ t("Shortcuts.Hint") }}</p>
++    <SettingsGroup>
++      <SettingsRow
++        v-for="definition in definitions"
++        :key="definition.id"
++        :title="t(`Shortcuts.Actions.${definition.id}`)"
++        :description="t(`Shortcuts.Scopes.${definition.scope}`)"
++      >
++        <div class="flex flex-wrap items-center justify-end gap-2">
++          <UBadge
++            v-if="'desktopOnly' in definition"
++            :label="t('Shortcuts.DesktopOnly')"
++            size="sm"
++            color="neutral"
++            variant="soft"
++          />
++          <UButton
++            size="sm"
++            color="neutral"
++            variant="outline"
++            :label="label(definition.id) || t('Shortcuts.Disabled')"
++            :aria-label="t('Shortcuts.Change', { action: t(`Shortcuts.Actions.${definition.id}`) })"
++            :disabled="!isHydrated"
++            @click="startRecording(definition.id)"
++          />
++          <UButton
++            v-if="shortcutOverrides[definition.id] === undefined"
++            size="sm"
++            icon="i-lucide-ban"
++            color="neutral"
++            variant="ghost"
++            :aria-label="t('Shortcuts.Disable', { action: t(`Shortcuts.Actions.${definition.id}`) })"
++            :title="t('Shortcuts.Disable', { action: t(`Shortcuts.Actions.${definition.id}`) })"
++            :disabled="!isHydrated"
++            @click="setShortcutOverrides({ ...shortcutOverrides, [definition.id]: null })"
++          />
++          <UButton
++            v-else
++            size="sm"
++            icon="i-lucide-undo-2"
++            color="neutral"
++            variant="ghost"
++            :aria-label="t('Shortcuts.Restore', { action: t(`Shortcuts.Actions.${definition.id}`) })"
++            :title="t('Shortcuts.Restore', { action: t(`Shortcuts.Actions.${definition.id}`) })"
++            :disabled="!isHydrated"
++            @click="restore(definition.id)"
++          />
++        </div>
++      </SettingsRow>
++      <p v-if="!definitions.length" class="p-4 text-sm text-muted">{{ t("Shortcuts.NoResults") }}</p>
++    </SettingsGroup>
++    <SettingsGroup>
++      <SettingsRow
++        :title="t('Shortcuts.DigitTabs')"
++        :description="t('Shortcuts.DigitTabsHint', { modifier: environment.mac ? '⌘' : 'Ctrl' })"
++      >
++        <USwitch
++          :model-value="sessionDigitShortcuts"
++          :aria-label="t('Shortcuts.DigitTabs')"
++          :disabled="!isHydrated"
++          @update:model-value="setSessionDigitShortcuts"
++        />
++      </SettingsRow>
++    </SettingsGroup>
++    <UModal
++      :open="Boolean(recording)"
++      :dismissible="false"
++      :title="recording ? t('Shortcuts.Change', { action: t(`Shortcuts.Actions.${recording}`) }) : ''"
++      :description="t('Shortcuts.RecordHint')"
++      @update:open="
++        (open) => {
++          if (!open) stopRecording();
++        }
++      "
++    >
++      <template #body>
++        <div data-shortcut-recorder tabindex="0" :aria-label="t('Shortcuts.RecordHint')" class="space-y-3">
++          <div
++            class="rounded-lg border border-(--app-border) bg-(--app-surface-input) p-6 text-center"
++            :class="draft ? 'font-ui-mono text-lg' : 'text-sm text-muted'"
++            aria-live="polite"
++          >
++            {{ draft ? shortcutLabel(draft, environment.mac) : t("Shortcuts.PressKeys") }}
++          </div>
++          <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
++        </div>
++      </template>
++      <template #footer>
++        <div class="flex w-full justify-end gap-2">
++          <UButton :label="t('Common.Cancel')" color="neutral" variant="ghost" @click="stopRecording" />
++          <UButton :label="t('Common.Save')" :disabled="!draft || Boolean(error) || !recordingReady" @click="save" />
++        </div>
++      </template>
++    </UModal>
++    <UModal v-model:open="resetAllOpen" :title="t('Shortcuts.ResetAll')" :description="t('Shortcuts.ResetConfirm')">
++      <template #footer>
++        <div class="flex w-full justify-end gap-2">
++          <UButton :label="t('Common.Cancel')" color="neutral" variant="ghost" @click="resetAllOpen = false" />
++          <UButton :label="t('Shortcuts.ResetAll')" @click="resetAll" />
++        </div>
++      </template>
++    </UModal>
++  </div>
++</template>
+diff --git a/ui/shared/shortcuts.test.ts b/ui/shared/shortcuts.test.ts
+new file mode 100644
+index 0000000..f4b91d4
+--- /dev/null
++++ b/ui/shared/shortcuts.test.ts
+@@ -0,0 +1,156 @@
++import { describe, expect, it } from "vitest";
++import {
++  conflictingShortcut,
++  defaultShortcut,
++  isReservedShortcut,
++  matchesShortcut,
++  normalizeShortcutOverrides,
++  shortcutAccelerator,
++  shortcutBindings,
++  shortcutDefinitions,
++  shortcutFromEvent,
++  shortcutKeyLabels
++} from "./shortcuts";
++
++const web = { mac: false, desktop: false };
++const desktop = { mac: false, desktop: true };
++const mac = { mac: true, desktop: true };
++const event = (properties = {}) => ({
++  code: "KeyK",
++  ctrlKey: true,
++  metaKey: false,
++  altKey: false,
++  shiftKey: false,
++  ...properties
++});
++
++describe("application shortcuts", () => {
++  it("keeps runtime defaults and the desktop close alias", () => {
++    expect(defaultShortcut("closeTab", web)).toBe("Alt+Shift+KeyW");
++    expect(shortcutBindings("closeTab", {}, desktop)).toEqual(["Mod+KeyW", "Alt+Shift+KeyW"]);
++    expect(shortcutBindings("newSession", {}, web)).toEqual([]);
++    expect(shortcutBindings("newSession", {}, mac)).toEqual(["Mod+KeyT"]);
++    expect(shortcutBindings("cloneTab", {}, mac)).toEqual(["Alt+Shift+KeyD"]);
++  });
++
++  it("uses iTerm/Ghostty split defaults on macOS and Ghostty defaults on other platforms", () => {
++    for (const environment of [web, desktop, mac, { mac: true, desktop: false }]) {
++      expect(defaultShortcut("splitVertical", environment)).toBe(environment.mac ? "Mod+KeyD" : "Mod+Shift+KeyO");
++      expect(defaultShortcut("splitHorizontal", environment)).toBe(
++        environment.mac ? "Mod+Shift+KeyD" : "Mod+Shift+KeyE"
++      );
++      for (const definition of shortcutDefinitions) {
++        const { id } = definition;
++        const binding = defaultShortcut(id, environment);
++        if ("desktopOnly" in definition && !environment.desktop) continue;
++        expect(isReservedShortcut(binding, id, environment), `${id}: ${binding}`).toBe(false);
++        expect(conflictingShortcut(id, binding, {}, environment), `${id}: ${binding}`).toBeUndefined();
++      }
++    }
++    expect(isReservedShortcut("Mod+KeyD", "focus", mac)).toBe(true);
++    expect(isReservedShortcut("Ctrl+KeyD", "splitVertical", mac)).toBe(true);
++    expect(isReservedShortcut("Mod+KeyD", "splitVertical", web)).toBe(true);
++    expect(shortcutBindings("splitVertical", { splitVertical: "Mod+KeyD" }, mac)).toEqual(["Mod+KeyD"]);
++  });
++
++  it("makes terminal search configurable while protecting plain Ctrl+F from other actions", () => {
++    expect(shortcutBindings("terminalSearch", {}, web)).toEqual(["Mod+Alt+KeyF"]);
++    expect(shortcutBindings("terminalSearch", {}, mac)).toEqual(["Mod+KeyF"]);
++    expect(isReservedShortcut("Ctrl+KeyF", "focus", web)).toBe(true);
++    expect(isReservedShortcut("Mod+KeyF", "focus", mac)).toBe(true);
++    expect(conflictingShortcut("focus", "Ctrl+Alt+KeyF", {}, web)).toBe("terminalSearch");
++
++    const custom = normalizeShortcutOverrides({ terminalSearch: "Ctrl+KeyF" });
++    expect(shortcutBindings("terminalSearch", custom, web)).toEqual(["Ctrl+KeyF"]);
++    expect(shortcutBindings("terminalSearch", custom, mac)).toEqual(["Ctrl+KeyF"]);
++    expect(conflictingShortcut("focus", "Ctrl+Alt+KeyF", custom, web)).toBeUndefined();
++    expect(shortcutBindings("terminalSearch", { terminalSearch: null }, web)).toEqual([]);
++  });
++
++  it("replaces every old binding and releases disabled chords", () => {
++    const overrides = { closeTab: "Mod+Shift+KeyE", terminalAi: null };
++    expect(shortcutBindings("closeTab", overrides, desktop)).toEqual(["Mod+Shift+KeyE"]);
++    expect(shortcutBindings("terminalAi", overrides, web)).toEqual([]);
++    expect(shortcutAccelerator("closeTab", overrides, desktop)).toBe("CmdOrCtrl+Shift+E");
++    expect(shortcutAccelerator("terminalAi", overrides, desktop)).toBeUndefined();
++    expect(shortcutBindings("terminalAi", {}, web)).toEqual(["Mod+KeyK"]);
++  });
++
++  it("uses physical keys and exact platform modifiers without swallowing IME or AltGr", () => {
++    expect(matchesShortcut(event(), "Mod+KeyK", false)).toBe(true);
++    expect(matchesShortcut(event({ ctrlKey: false, metaKey: true }), "Mod+KeyK", true)).toBe(true);
++    for (const properties of [
++      { repeat: true },
++      { isComposing: true },
++      { altKey: true },
++      { metaKey: true },
++      { getModifierState: () => true }
++    ]) {
++      expect(matchesShortcut(event(properties), "Mod+KeyK", false)).toBe(false);
++    }
++    expect(matchesShortcut(event(), "Mod+KeyK", true)).toBe(false);
++    expect(shortcutFromEvent(event({ code: "ArrowLeft", shiftKey: true, altKey: true, ctrlKey: false }), false)).toBe(
++      "Alt+Shift+ArrowLeft"
++    );
++    expect(shortcutFromEvent(event({ ctrlKey: false, shiftKey: true }), false)).toBeNull();
++  });
++
++  it("detects collisions with defaults, overrides, aliases and Ctrl/Mod equivalents", () => {
++    expect(conflictingShortcut("focus", "Alt+Shift+KeyW", {}, desktop)).toBe("closeTab");
++    expect(conflictingShortcut("focus", "Ctrl+KeyK", {}, desktop)).toBe("terminalAi");
++    expect(conflictingShortcut("focus", "Mod+Shift+KeyE", { terminalAi: "Mod+Shift+KeyE" }, mac)).toBe("terminalAi");
++    expect(conflictingShortcut("focus", "Mod+KeyK", { terminalAi: null }, web)).toBeUndefined();
++  });
++
++  it("protects editing, browser/window actions, number groups and terminal interruption", () => {
++    for (const binding of [
++      "Mod+KeyC",
++      "Ctrl+KeyC",
++      "Mod+KeyS",
++      "Mod+Enter",
++      "Mod+Comma",
++      "Alt+F4",
++      "Ctrl+Tab",
++      "Mod+Digit1",
++      "Mod+Digit9",
++      "Mod+KeyW",
++      "Mod+KeyT"
++    ]) {
++      expect(isReservedShortcut(binding, "focus", web), binding).toBe(true);
++    }
++    expect(isReservedShortcut("Mod+KeyW", "closeTab", desktop)).toBe(false);
++    expect(isReservedShortcut("Mod+KeyW", "closeTab", web)).toBe(true);
++    expect(isReservedShortcut("Mod+Shift+KeyE", "focus", mac)).toBe(false);
++    expect(shortcutBindings("focus", { focus: "Ctrl+KeyC" }, web)).toEqual(["Mod+Shift+KeyP"]);
++  });
++
++  it("loads only recognized, valid overrides and distinguishes disabled from default", () => {
++    expect(
++      normalizeShortcutOverrides({
++        focus: null,
++        terminalAi: "Mod+Shift+KeyE",
++        nextTab: "Shift+KeyA",
++        closeTab: "Mod+Mod+KeyW",
++        previousTab: 12,
++        localShell: "KeyT",
++        unknown: "Mod+KeyQ"
++      })
++    ).toEqual({ focus: null, terminalAi: "Mod+Shift+KeyE" });
++    expect(normalizeShortcutOverrides(null)).toEqual({});
++    expect(normalizeShortcutOverrides([])).toEqual({});
++  });
++
++  it("formats the same custom key for UI and the native menu", () => {
++    expect(shortcutKeyLabels("Mod+Alt+Shift+ArrowRight", true)).toEqual(["meta", "alt", "shift", "arrowright"]);
++    expect(shortcutAccelerator("focus", { focus: "Mod+Alt+Shift+ArrowRight" }, mac)).toBe("CmdOrCtrl+Alt+Shift+Right");
++    expect(shortcutAccelerator("focus", { focus: "Ctrl+Shift+KeyE" }, mac)).toBe("Ctrl+Shift+E");
++  });
++
++  it("preserves customized or disabled new-tab shortcuts from the local-shell action", () => {
++    expect(normalizeShortcutOverrides({ localShell: "Mod+Alt+KeyT" })).toEqual({ newSession: "Mod+Alt+KeyT" });
++    expect(normalizeShortcutOverrides({ localShell: null })).toEqual({ newSession: null });
++    expect(normalizeShortcutOverrides({ localShell: "Mod+Alt+KeyT", newSession: null })).toEqual({ newSession: null });
++    expect(isReservedShortcut("Mod+KeyT", "newSession", mac)).toBe(false);
++    expect(isReservedShortcut("Mod+KeyT", "newSession", web)).toBe(true);
++  });
++});
+diff --git a/ui/shared/shortcuts.ts b/ui/shared/shortcuts.ts
+new file mode 100644
+index 0000000..89ea15a
+--- /dev/null
++++ b/ui/shared/shortcuts.ts
+@@ -0,0 +1,265 @@
++// Shared by the renderer and Electron menus. Bind physical keys consistently on every keyboard layout.
++export const shortcutDefinitions = [
++  { id: "previousTab", default: "Alt+Shift+ArrowLeft", scope: "workspace" },
++  { id: "nextTab", default: "Alt+Shift+ArrowRight", scope: "workspace" },
++  { id: "closeTab", default: "Alt+Shift+KeyW", desktopDefault: "Mod+KeyW", scope: "workspace" },
++  { id: "cloneTab", default: "Alt+Shift+KeyD", scope: "workspace" },
++  { id: "splitVertical", default: "Mod+Shift+KeyO", macDefault: "Mod+KeyD", scope: "workspace" },
++  { id: "splitHorizontal", default: "Mod+Shift+KeyE", macDefault: "Mod+Shift+KeyD", scope: "workspace" },
++  { id: "focus", default: "Mod+Shift+KeyP", scope: "workspace" },
++  { id: "fullscreen", default: "Mod+Shift+KeyF", scope: "workspace" },
++  { id: "rightPanel", default: "Mod+Alt+Digit2", scope: "application" },
++  { id: "terminalAi", default: "Mod+KeyK", scope: "terminal" },
++  { id: "terminalSearch", default: "Mod+Alt+KeyF", macDefault: "Mod+KeyF", scope: "terminal" },
++  { id: "newSession", default: "Mod+KeyT", scope: "application", desktopOnly: true }
++] as const;
++
++export type ShortcutId = (typeof shortcutDefinitions)[number]["id"];
++export type ShortcutOverrides = Partial<Record<ShortcutId, string | null>>;
++export interface ShortcutEnvironment {
++  mac: boolean;
++  desktop: boolean;
++}
++export interface ShortcutKeyEvent {
++  code: string;
++  ctrlKey: boolean;
++  metaKey: boolean;
++  altKey: boolean;
++  shiftKey: boolean;
++  repeat?: boolean;
++  isComposing?: boolean;
++  getModifierState?: (key: string) => boolean;
++}
++
++const keyPattern =
++  /^(?:Key[A-Z]|Digit[0-9]|Arrow(?:Left|Right|Up|Down)|F(?:[1-9]|1[0-2])|Enter|Space|Tab|Backspace|Delete|Home|End|PageUp|PageDown|Comma|Period|Slash|Backslash|Semicolon|Quote|BracketLeft|BracketRight|Minus|Equal|Backquote)$/;
++const modifiers = ["Mod", "Ctrl", "Alt", "Shift"];
++
++export function isShortcutBinding(value: unknown): value is string {
++  if (typeof value !== "string") return false;
++  const parts = value.split("+");
++  const key = parts.pop() || "";
++  return (
++    keyPattern.test(key) &&
++    parts.some((part) => part !== "Shift") &&
++    new Set(parts).size === parts.length &&
++    parts.every((part) => modifiers.includes(part)) &&
++    !(parts.includes("Mod") && parts.includes("Ctrl")) &&
++    parts.join("+") === modifiers.filter((part) => parts.includes(part)).join("+")
++  );
++}
++
++export function normalizeShortcutOverrides(value: unknown): ShortcutOverrides {
++  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
++  const result: ShortcutOverrides = {};
++  const stored = value as Record<string, unknown>;
++  for (const { id } of shortcutDefinitions) {
++    const binding = id === "newSession" && !Object.hasOwn(stored, id) ? stored.localShell : stored[id];
++    if (binding === null) result[id] = null;
++    else if (isShortcutBinding(binding)) result[id] = binding;
++  }
++  return result;
++}
++
++export function shortcutFromEvent(event: ShortcutKeyEvent, mac: boolean, allowRepeat = false): string | null {
++  if (event.isComposing || (event.repeat && !allowRepeat) || event.getModifierState?.("AltGraph")) return null;
++  // A secondary OS modifier is not a portable binding.
++  if (event.metaKey && (!mac || event.ctrlKey)) return null;
++  const parts = [
++    (mac ? event.metaKey : event.ctrlKey) ? "Mod" : "",
++    mac && event.ctrlKey ? "Ctrl" : "",
++    event.altKey ? "Alt" : "",
++    event.shiftKey ? "Shift" : "",
++    event.code
++  ]
++    .filter(Boolean)
++    .join("+");
++  return isShortcutBinding(parts) ? parts : null;
++}
++
++function resolvedBinding(binding: string, mac: boolean) {
++  return binding.replace("Mod", mac ? "Meta" : "Ctrl");
++}
++
++export function matchesShortcut(event: ShortcutKeyEvent, binding: string, mac: boolean, allowRepeat = false): boolean {
++  const pressed = shortcutFromEvent(event, mac, allowRepeat);
++  return Boolean(pressed && resolvedBinding(pressed, mac) === resolvedBinding(binding, mac));
++}
++
++export function defaultShortcut(id: ShortcutId, environment: ShortcutEnvironment): string {
++  const definition = shortcutDefinitions.find((item) => item.id === id)!;
++  if (environment.mac && "macDefault" in definition) return definition.macDefault;
++  return environment.desktop && "desktopDefault" in definition ? definition.desktopDefault : definition.default;
++}
++
++export function shortcutBindings(
++  id: ShortcutId,
++  overrides: ShortcutOverrides,
++  environment: ShortcutEnvironment
++): string[] {
++  const definition = shortcutDefinitions.find((item) => item.id === id)!;
++  if ("desktopOnly" in definition && !environment.desktop) return [];
++  const override = overrides[id];
++  if (override === null) return [];
++  if (isShortcutBinding(override) && !isReservedShortcut(override, id, environment)) return [override];
++  const binding = defaultShortcut(id, environment);
++  // Preserve the existing desktop close-tab alias until this action is customized.
++  return id === "closeTab" && environment.desktop ? [binding, definition.default] : [binding];
++}
++
++export function isReservedShortcut(binding: string, id: ShortcutId, environment: ShortcutEnvironment): boolean {
++  const key = resolvedBinding(binding, environment.mac);
++  const primary = environment.mac ? "Meta" : "Ctrl";
++  const reserved = [
++    "Alt+Tab",
++    "Alt+Shift+Tab",
++    "Alt+F4",
++    "Ctrl+Tab",
++    "Ctrl+Shift+Tab",
++    "Ctrl+KeyC",
++    "Ctrl+Shift+KeyC",
++    "Ctrl+KeyV",
++    "Ctrl+Shift+KeyV",
++    "Ctrl+KeyZ",
++    "Ctrl+KeyD",
++    `${primary}+KeyC`,
++    `${primary}+KeyV`,
++    `${primary}+KeyX`,
++    `${primary}+KeyA`,
++    `${primary}+KeyZ`,
++    `${primary}+Shift+KeyZ`,
++    `${primary}+KeyS`,
++    `${primary}+Shift+KeyS`,
++    `${primary}+KeyP`,
++    `${primary}+Shift+KeyT`,
++    `${primary}+Backslash`,
++    `${primary}+Comma`,
++    `${primary}+Shift+Comma`,
++    `${primary}+KeyQ`,
++    `${primary}+KeyH`,
++    `${primary}+Alt+KeyH`,
++    `${primary}+KeyM`,
++    `${primary}+KeyR`,
++    `${primary}+Shift+KeyR`,
++    `${primary}+Shift+KeyW`,
++    "Ctrl+Enter",
++    "Ctrl+Shift+Enter",
++    "Ctrl+KeyR",
++    "Ctrl+KeyS",
++    "Ctrl+Alt+Delete",
++    "Ctrl+F4",
++    `${primary}+KeyN`,
++    `${primary}+Shift+KeyN`,
++    `${primary}+Shift+KeyI`,
++    `${primary}+Shift+KeyJ`,
++    `${primary}+Enter`,
++    `${primary}+Shift+Enter`,
++    `${primary}+KeyB`
++  ];
++  if (reserved.includes(key)) return true;
++  if (key === "Ctrl+KeyF" || key === "Meta+KeyF") return id !== "terminalSearch";
++  if (key === `${primary}+KeyD`) return !environment.mac || id !== "splitVertical";
++  if (key === `${primary}+KeyL`) return true;
++  if (key === `${primary}+KeyW`) return !environment.desktop || id !== "closeTab";
++  if (key === `${primary}+KeyT`) return !environment.desktop || id !== "newSession";
++  // Digits remain a group; 1/2 also belong to the embedded editor's pane selector.
++  return key.startsWith(`${primary}+`) && /^Digit[1-9]$/.test(key.slice(primary.length + 1));
++}
++
++export function conflictingShortcut(
++  id: ShortcutId,
++  binding: string,
++  overrides: ShortcutOverrides,
++  environment: ShortcutEnvironment
++): ShortcutId | undefined {
++  return shortcutDefinitions.find(
++    (definition) =>
++      definition.id !== id &&
++      shortcutBindings(definition.id, overrides, environment).some(
++        (other) => resolvedBinding(other, environment.mac) === resolvedBinding(binding, environment.mac)
++      )
++  )?.id;
++}
++
++export function shortcutKeyLabels(binding: string, mac: boolean): string[] {
++  const labels: Record<string, string> = {
++    Mod: mac ? "meta" : "ctrl",
++    Ctrl: "ctrl",
++    Alt: "alt",
++    Shift: "shift",
++    Enter: "enter",
++    Space: "space",
++    Tab: "tab",
++    ArrowLeft: "arrowleft",
++    ArrowRight: "arrowright",
++    ArrowUp: "arrowup",
++    ArrowDown: "arrowdown",
++    Comma: ",",
++    Period: ".",
++    Slash: "/",
++    Backslash: "\\",
++    Semicolon: ";",
++    Quote: "'",
++    BracketLeft: "[",
++    BracketRight: "]",
++    Minus: "-",
++    Equal: "=",
++    Backquote: "`"
++  };
++  return binding.split("+").map((part) => labels[part] || part.replace(/^(Key|Digit)/, ""));
++}
++
++export function shortcutLabel(binding: string, mac: boolean): string {
++  return shortcutKeyLabels(binding, mac)
++    .map(
++      (key) =>
++        ({
++          meta: "⌘",
++          ctrl: "Ctrl",
++          alt: mac ? "⌥" : "Alt",
++          shift: "Shift",
++          arrowleft: "←",
++          arrowright: "→",
++          arrowup: "↑",
++          arrowdown: "↓",
++          enter: "Enter",
++          space: "Space",
++          tab: "Tab"
++        })[key] || key
++    )
++    .join("+");
++}
++
++export function shortcutAccelerator(
++  id: ShortcutId,
++  overrides: ShortcutOverrides,
++  environment: ShortcutEnvironment
++): string | undefined {
++  const binding = shortcutBindings(id, overrides, environment)[0];
++  if (!binding) return undefined;
++  return binding
++    .split("+")
++    .map(
++      (part) =>
++        ({
++          Mod: "CmdOrCtrl",
++          Ctrl: "Ctrl",
++          ArrowLeft: "Left",
++          ArrowRight: "Right",
++          ArrowUp: "Up",
++          ArrowDown: "Down",
++          Comma: ",",
++          Period: ".",
++          Slash: "/",
++          Backslash: "\\",
++          Semicolon: ";",
++          Quote: "'",
++          BracketLeft: "[",
++          BracketRight: "]",
++          Minus: "-",
++          Equal: "=",
++          Backquote: "`"
++        })[part] || part.replace(/^(Key|Digit)/, "")
++    )
++    .join("+");
++}
