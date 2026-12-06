@@ -31,7 +31,8 @@ Windows/Linux 默认终端搜索采用 `Ctrl+Alt+F`，macOS 使用 `Command+F`�
 ## 构建和来源
 
 沿用 Dockerfile 固定的 Luna 提交 `6f0ffe532d542cea3aa3d698255b69786e32a42e` 及 SHA-256 校验。
-构建依次应用 `utils/luna-selection-copy.patch`、`utils/luna-input-enhancements.patch`，
+构建依次应用 `utils/luna-selection-copy.patch`、`utils/luna-input-enhancements.patch`、
+`utils/luna-command-completion.patch`，
 均使用 `patch --batch --fuzz=0`。继续保留选中文字时 Ctrl+C 复制、Web Lock 防休眠脚本
 和现有代理配置；没有修改依赖清单或锁文件。
 
@@ -60,3 +61,28 @@ Windows/Linux 默认终端搜索采用 `Ctrl+Alt+F`，macOS 使用 `Command+F`�
 上线验收应使用测试资产确认：两到三个 SSH 会话的普通输入、Ctrl+C、中文、粘贴和虚拟键盘；
 目标拒绝粘贴时不发送；断线/重连及账号切换后广播关闭；快捷键设置刷新后保留；原有选择复制和
 后台终端保护仍正常。构建与自动化测试不能代替真实资产验证。
+
+## 历史建议与 Shell 补全（2026-12-06）
+
+原先只要命令建议框打开，Tab 就会填入选中候选，导致远端 Shell 收不到补全请求。
+现在 Tab 始终沿原有终端输入路径发送，历史建议改用右方向键填入。
+
+- `Tab`：远端 Shell 补全命令、路径和参数；连续按 Tab 也正常透传。
+- `→`：建议框打开且输入仍匹配时，填入当前候选，不附带回车、不执行命令。
+- `↑` / `↓`：切换候选；也可继续点击候选填入。
+- `Esc`：关闭建议；`Enter` 保留原有执行语义。
+- 含 Ctrl、Alt、Command、Shift 的组合键及输入法组词按键不会被建议功能拦截。
+
+候选框底部固定显示上述按键提示，并补齐全部界面语言。没有候选或输入位置已变化时，
+右方向键保持终端原有行为。原有历史记录、排序和设置开关继续沿用。
+Shell 补全开始后会关闭当前候选，避免用已经失效的输入前缀填入历史；后续新命令仍可显示建议。
+
+修改保存为 `utils/luna-command-completion.patch`，随 Web 镜像构建应用。
+本次未发布镜像、未部署线上服务；真实 SSH 资产上的补全仍需上线前验收。
+
+验证结果：
+
+- 100 项相关 Chromium 回归通过，覆盖候选操作、连续 Tab、真实 xterm 按键、光标变化、
+  修饰键与输入法组词状态，以及原有终端输入、广播和快捷键。
+- Luna 静态生产构建 `nuxt generate`、改动文件的 oxlint、Vue ESLint 和格式检查通过。
+- 补丁在原有两个补丁之后零 fuzz、零 offset 应用，15 个修改文件与测试源码逐一一致。

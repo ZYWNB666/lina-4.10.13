@@ -1,0 +1,439 @@
+diff --git a/i18n/locales/en.json b/i18n/locales/en.json
+--- a/i18n/locales/en.json
++++ b/i18n/locales/en.json
+@@ -1797,6 +1797,7 @@
+       "keyboardLandscapeHint": "Rotate to landscape for the full keyboard. Shortcuts are available in portrait.",
+       "noActiveTerminal": "No active terminal is available",
+       "commandSuggestions": "Command suggestions",
++      "commandSuggestionKeys": "Tab: Shell completion · →: Fill · ↑↓: Select · Esc: Close",
+       "commandSuggestionHistory": "History",
+       "commandSuggestionCatalog": "Catalog"
+     },
+diff --git a/i18n/locales/es.json b/i18n/locales/es.json
+--- a/i18n/locales/es.json
++++ b/i18n/locales/es.json
+@@ -1618,6 +1618,7 @@
+       "keyboardLandscapeHint": "Gira a horizontal para usar el teclado completo. Los atajos están disponibles en vertical.",
+       "noActiveTerminal": "No hay ningún terminal activo disponible",
+       "commandSuggestions": "Sugerencias de comandos",
++      "commandSuggestionKeys": "Tab: Completar en shell · →: Insertar · ↑↓: Elegir · Esc: Cerrar",
+       "commandSuggestionHistory": "Historial",
+       "commandSuggestionCatalog": "Catálogo",
+       "space": "Espacio",
+diff --git a/i18n/locales/fr.json b/i18n/locales/fr.json
+--- a/i18n/locales/fr.json
++++ b/i18n/locales/fr.json
+@@ -1797,6 +1797,7 @@
+       "keyboardLandscapeHint": "Passez en mode paysage pour le clavier complet. Les raccourcis restent disponibles en mode portrait.",
+       "noActiveTerminal": "Aucun terminal actif disponible",
+       "commandSuggestions": "Suggestions de commandes",
++      "commandSuggestionKeys": "Tab : Complétion du shell · → : Insérer · ↑↓ : Choisir · Esc : Fermer",
+       "commandSuggestionHistory": "Historique",
+       "commandSuggestionCatalog": "Catalogue"
+     },
+diff --git a/i18n/locales/ja.json b/i18n/locales/ja.json
+--- a/i18n/locales/ja.json
++++ b/i18n/locales/ja.json
+@@ -1618,6 +1618,7 @@
+       "keyboardLandscapeHint": "完全なキーボードを使うには横向きにしてください。縦向きでもショートカットは使えます。",
+       "noActiveTerminal": "利用できるアクティブなターミナルがありません",
+       "commandSuggestions": "コマンド候補",
++      "commandSuggestionKeys": "Tab: シェル補完 · →: 候補を入力 · ↑↓: 選択 · Esc: 閉じる",
+       "commandSuggestionHistory": "履歴",
+       "commandSuggestionCatalog": "カタログ",
+       "space": "スペース",
+diff --git a/i18n/locales/ko.json b/i18n/locales/ko.json
+--- a/i18n/locales/ko.json
++++ b/i18n/locales/ko.json
+@@ -1618,6 +1618,7 @@
+       "keyboardLandscapeHint": "전체 키보드를 사용하려면 가로 방향으로 회전하세요. 세로 방향에서는 단축키를 사용할 수 있습니다.",
+       "noActiveTerminal": "활성 터미널이 없습니다",
+       "commandSuggestions": "명령 제안",
++      "commandSuggestionKeys": "Tab: 셸 완성 · →: 후보 입력 · ↑↓: 선택 · Esc: 닫기",
+       "commandSuggestionHistory": "기록",
+       "commandSuggestionCatalog": "카탈로그",
+       "space": "스페이스",
+diff --git a/i18n/locales/pt_br.json b/i18n/locales/pt_br.json
+--- a/i18n/locales/pt_br.json
++++ b/i18n/locales/pt_br.json
+@@ -1618,6 +1618,7 @@
+       "keyboardLandscapeHint": "Gire para o modo paisagem para usar o teclado completo. Os atalhos estão disponíveis no modo retrato.",
+       "noActiveTerminal": "Nenhum terminal ativo disponível",
+       "commandSuggestions": "Sugestões de comandos",
++      "commandSuggestionKeys": "Tab: Completar no shell · →: Inserir · ↑↓: Selecionar · Esc: Fechar",
+       "commandSuggestionHistory": "Histórico",
+       "commandSuggestionCatalog": "Catálogo",
+       "space": "Espaço",
+diff --git a/i18n/locales/ru.json b/i18n/locales/ru.json
+--- a/i18n/locales/ru.json
++++ b/i18n/locales/ru.json
+@@ -1618,6 +1618,7 @@
+       "keyboardLandscapeHint": "Поверните устройство горизонтально для полной клавиатуры. В вертикальном режиме доступны сочетания клавиш.",
+       "noActiveTerminal": "Нет активного терминала для ввода",
+       "commandSuggestions": "Подсказки команд",
++      "commandSuggestionKeys": "Tab: Дополнение оболочки · →: Вставить · ↑↓: Выбрать · Esc: Закрыть",
+       "commandSuggestionHistory": "История",
+       "commandSuggestionCatalog": "Каталог",
+       "space": "Пробел",
+diff --git a/i18n/locales/vi.json b/i18n/locales/vi.json
+--- a/i18n/locales/vi.json
++++ b/i18n/locales/vi.json
+@@ -1618,6 +1618,7 @@
+       "keyboardLandscapeHint": "Xoay ngang để dùng bàn phím đầy đủ. Các phím tắt vẫn dùng được khi xoay dọc.",
+       "noActiveTerminal": "Không có terminal hoạt động",
+       "commandSuggestions": "Gợi ý lệnh",
++      "commandSuggestionKeys": "Tab: Hoàn thành lệnh shell · →: Điền · ↑↓: Chọn · Esc: Đóng",
+       "commandSuggestionHistory": "Lịch sử",
+       "commandSuggestionCatalog": "Danh mục",
+       "space": "Phím cách",
+diff --git a/i18n/locales/zh.json b/i18n/locales/zh.json
+--- a/i18n/locales/zh.json
++++ b/i18n/locales/zh.json
+@@ -1795,6 +1795,7 @@
+       "keyboardLandscapeHint": "请横屏使用完整键盘；竖屏可使用快捷键。",
+       "noActiveTerminal": "当前没有可输入的终端",
+       "commandSuggestions": "命令候选",
++      "commandSuggestionKeys": "Tab 补全命令 · → 填入候选 · ↑↓ 选择 · Esc 关闭",
+       "commandSuggestionHistory": "历史",
+       "commandSuggestionCatalog": "词库",
+       "space": "空格",
+diff --git a/i18n/locales/zh_hant.json b/i18n/locales/zh_hant.json
+--- a/i18n/locales/zh_hant.json
++++ b/i18n/locales/zh_hant.json
+@@ -1618,6 +1618,7 @@
+       "keyboardLandscapeHint": "請橫向使用完整鍵盤；直向可使用快捷鍵。",
+       "noActiveTerminal": "當前沒有可輸入的終端",
+       "commandSuggestions": "命令候選",
++      "commandSuggestionKeys": "Tab 補全命令 · → 填入候選 · ↑↓ 選擇 · Esc 關閉",
+       "commandSuggestionHistory": "歷史",
+       "commandSuggestionCatalog": "詞庫",
+       "space": "空白鍵",
+diff --git a/ui/koko/components/Terminal/index.vue b/ui/koko/components/Terminal/index.vue
+--- a/ui/koko/components/Terminal/index.vue
++++ b/ui/koko/components/Terminal/index.vue
+@@ -132,10 +132,7 @@
+     />
+     <div
+       v-if="commandSuggestions.open.value"
+-      ref="suggestionListRef"
+-      role="listbox"
+-      :aria-label="t('koko.terminal.commandSuggestions')"
+-      class="terminal-command-suggestions absolute z-60 overflow-y-auto py-1"
++      class="terminal-command-suggestions absolute z-60 flex flex-col overflow-hidden"
+       :style="{
+         left: `${commandSuggestions.position.value.left}px`,
+         top:
+@@ -144,28 +141,38 @@
+         width: `${commandSuggestions.position.value.maxWidth}px`
+       }"
+     >
+-      <button
+-        v-for="(suggestion, index) in commandSuggestions.suggestions.value"
+-        :key="`${suggestion.source}:${suggestion.command}`"
+-        type="button"
+-        role="option"
+-        :aria-selected="index === commandSuggestions.selectedIndex.value"
+-        :data-suggestion-index="index"
+-        class="terminal-command-suggestion flex w-full items-center justify-between gap-3 px-2.5 py-1.5 text-left font-ui-mono text-xs"
+-        :class="{ 'terminal-command-suggestion-active': index === commandSuggestions.selectedIndex.value }"
+-        @mouseenter="commandSuggestions.select(index)"
+-        @mousedown.prevent
+-        @click="commandSuggestions.accept(index)"
++      <div
++        ref="suggestionListRef"
++        role="listbox"
++        :aria-label="t('koko.terminal.commandSuggestions')"
++        class="min-h-0 overflow-y-auto py-1"
+       >
+-        <span class="min-w-0 truncate">{{ suggestion.command }}</span>
+-        <span class="shrink-0 font-sans text-[10px] text-muted">
+-          {{
+-            suggestion.source === "history"
+-              ? t("koko.terminal.commandSuggestionHistory")
+-              : t("koko.terminal.commandSuggestionCatalog")
+-          }}
+-        </span>
+-      </button>
++        <button
++          v-for="(suggestion, index) in commandSuggestions.suggestions.value"
++          :key="`${suggestion.source}:${suggestion.command}`"
++          type="button"
++          role="option"
++          :aria-selected="index === commandSuggestions.selectedIndex.value"
++          :data-suggestion-index="index"
++          class="terminal-command-suggestion flex w-full items-center justify-between gap-3 px-2.5 py-1.5 text-left font-ui-mono text-xs"
++          :class="{ 'terminal-command-suggestion-active': index === commandSuggestions.selectedIndex.value }"
++          @mouseenter="commandSuggestions.select(index)"
++          @mousedown.prevent
++          @click="commandSuggestions.accept(index)"
++        >
++          <span class="min-w-0 truncate">{{ suggestion.command }}</span>
++          <span class="shrink-0 font-sans text-[10px] text-muted">
++            {{
++              suggestion.source === "history"
++                ? t("koko.terminal.commandSuggestionHistory")
++                : t("koko.terminal.commandSuggestionCatalog")
++            }}
++          </span>
++        </button>
++      </div>
++      <div class="shrink-0 border-t border-default px-2.5 py-1.5 text-[10px] leading-4 text-muted">
++        {{ t("koko.terminal.commandSuggestionKeys") }}
++      </div>
+     </div>
+     <UDropdownMenu
+       :open="contextMenuVisible"
+diff --git a/ui/koko/composables/terminal/terminalCommandSuggestions.ts b/ui/koko/composables/terminal/terminalCommandSuggestions.ts
+--- a/ui/koko/composables/terminal/terminalCommandSuggestions.ts
++++ b/ui/koko/composables/terminal/terminalCommandSuggestions.ts
+@@ -284,7 +284,8 @@
+   if (!open || eventType !== "keydown") return null;
+   if (key === "ArrowDown") return "next" as const;
+   if (key === "ArrowUp") return "previous" as const;
+-  if (key === "Tab") return "accept" as const;
++  // Tab belongs to the remote shell, including repeated completion requests.
++  if (key === "ArrowRight") return "accept" as const;
+   if (key === "Escape") return "close" as const;
+   return null;
+ }
+diff --git a/ui/koko/composables/terminal/useTerminalCommandSuggestions.ts b/ui/koko/composables/terminal/useTerminalCommandSuggestions.ts
+--- a/ui/koko/composables/terminal/useTerminalCommandSuggestions.ts
++++ b/ui/koko/composables/terminal/useTerminalCommandSuggestions.ts
+@@ -243,8 +243,13 @@
+   }
+ 
+   function handleKeyEvent(event: KeyboardEvent) {
++    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing) return undefined;
+     const action = terminalCommandSuggestionKeyAction(event.key, open.value, event.type);
+     if (!action) return undefined;
++    if (action === "accept" && !visibleEchoMatches()) {
++      invalidate();
++      return undefined;
++    }
+     event.preventDefault();
+     if (action === "next" || action === "previous") {
+       const direction = action === "next" ? 1 : -1;
+diff --git a/ui/koko/tests/terminal/terminalCommandSuggestions.test.ts b/ui/koko/tests/terminal/terminalCommandSuggestions.test.ts
+--- a/ui/koko/tests/terminal/terminalCommandSuggestions.test.ts
++++ b/ui/koko/tests/terminal/terminalCommandSuggestions.test.ts
+@@ -47,11 +47,14 @@
+   it("intercepts navigation, completion and dismissal only while open", () => {
+     expect(terminalCommandSuggestionKeyAction("ArrowDown", true)).toBe("next");
+     expect(terminalCommandSuggestionKeyAction("ArrowUp", true)).toBe("previous");
+-    expect(terminalCommandSuggestionKeyAction("Tab", true)).toBe("accept");
++    expect(terminalCommandSuggestionKeyAction("ArrowRight", true)).toBe("accept");
+     expect(terminalCommandSuggestionKeyAction("Escape", true)).toBe("close");
+     expect(terminalCommandSuggestionKeyAction("Enter", true)).toBeNull();
++    expect(terminalCommandSuggestionKeyAction("Tab", true)).toBeNull();
+     expect(terminalCommandSuggestionKeyAction("Tab", false)).toBeNull();
+     expect(terminalCommandSuggestionKeyAction("Tab", true, "keyup")).toBeNull();
++    expect(terminalCommandSuggestionKeyAction("ArrowRight", false)).toBeNull();
++    expect(terminalCommandSuggestionKeyAction("ArrowRight", true, "keyup")).toBeNull();
+   });
+ 
+   it("reads the active Xterm line using the viewport base offset", () => {
+diff --git a/ui/koko/tests/terminal/useTerminalCommandSuggestions.test.ts b/ui/koko/tests/terminal/useTerminalCommandSuggestions.test.ts
+--- a/ui/koko/tests/terminal/useTerminalCommandSuggestions.test.ts
++++ b/ui/koko/tests/terminal/useTerminalCommandSuggestions.test.ts
+@@ -1,6 +1,6 @@
+-import type { Terminal } from "@xterm/xterm";
++import { Terminal } from "@xterm/xterm";
+ import { connectorSessionKey } from "@jumpserver/connectors-core";
+-import { describe, expect, it, vi } from "vitest";
++import { afterEach, describe, expect, it, vi } from "vitest";
+ import { createApp, ref, shallowRef } from "vue";
+ import { useKokoTerminalCommandSuggestions } from "#koko/composables/terminal/useTerminalCommandSuggestions";
+ import { kokoHostAdapterKey } from "#koko/host";
+@@ -33,14 +33,30 @@
+   return { terminal: terminal as unknown as Terminal, fireWriteParsed: () => writeListener() };
+ }
+ 
+-function mountSuggestions(terminal: Terminal) {
++const cleanup: Array<() => void> = [];
++afterEach(() => {
++  for (const dispose of cleanup.splice(0).reverse()) dispose();
++});
++
++function mountSuggestions(terminal: Terminal, history: string[] = []) {
+   let api!: ReturnType<typeof useKokoTerminalCommandSuggestions>;
+-  const app = createApp({});
++  const send = vi.fn(() => true);
++  const app = createApp({
++    setup() {
++      api = useKokoTerminalCommandSuggestions({
++        terminal: shallowRef(terminal),
++        container: ref(undefined),
++        send,
++        disabled: () => false
++      });
++      return () => null;
++    }
++  });
+   app.provide(kokoHostAdapterKey, {
+     terminalCommandSuggestions: {
+       enabled: () => true,
+       scope: () => "https://example.test::user-1",
+-      loadHistory: async () => [],
++      loadHistory: async () => history,
+       recordHistory: async () => {},
+       clearHistory: async () => {},
+       subscribeHistory: () => () => {}
+@@ -50,22 +66,32 @@
+     terminalCommandHistoryScope: "https://example.test::user-1",
+     terminalProfile: { protocol: "ssh", assetPlatform: "Linux" }
+   } as never);
+-  app.runWithContext(() => {
+-    api = useKokoTerminalCommandSuggestions({
+-      terminal: shallowRef(terminal),
+-      container: ref(undefined),
+-      send: () => true,
+-      disabled: () => false
+-    });
+-  });
+-  return { api, app };
++  app.mount(document.createElement("div"));
++  cleanup.push(() => app.unmount());
++  return { api, send };
++}
++
++const commandHistory = ["systemctl cat containerd", "systemctl restart containerd"];
++
++function keyEvent(key: string, init: KeyboardEventInit = {}) {
++  return new KeyboardEvent("keydown", { key, cancelable: true, ...init });
++}
++
++async function showHistorySuggestions() {
++  const line = { value: "root@host:~# syst", cursorX: 16 };
++  const { terminal, fireWriteParsed } = createFakeTerminal(line);
++  const mounted = mountSuggestions(terminal, commandHistory);
++  for (const char of "syst") mounted.api.handleData(char);
++  fireWriteParsed();
++  await vi.waitFor(() => expect(mounted.api.suggestions.value[0]?.source).toBe("history"));
++  return { ...mounted, line, fireWriteParsed };
+ }
+ 
+ describe("useKokoTerminalCommandSuggestions", () => {
+   it("shows catalog suggestions on echo write, not on the keystroke", async () => {
+     const line = { value: "root@y4:~# ", cursorX: 11 };
+     const { terminal, fireWriteParsed } = createFakeTerminal(line);
+-    const { api, app } = mountSuggestions(terminal);
++    const { api } = mountSuggestions(terminal);
+ 
+     api.handleData("l");
+     await Promise.resolve();
+@@ -76,7 +102,113 @@
+     fireWriteParsed();
+     await Promise.resolve();
+     expect(api.suggestions.value).toContainEqual({ command: "ls", source: "catalog" });
+-
+-    app.unmount();
++  });
++
++  it("passes Tab through and drops suggestions when shell completion starts", async () => {
++    const { api, send, fireWriteParsed } = await showHistorySuggestions();
++    const tab = keyEvent("Tab");
++    expect(api.handleKeyEvent(tab)).toBeUndefined();
++    expect(tab.defaultPrevented).toBe(false);
++    expect(send).not.toHaveBeenCalled();
++    api.handleData("\t");
++    expect(api.open.value).toBe(false);
++    fireWriteParsed();
++    await Promise.resolve();
++    expect(api.open.value).toBe(false);
++    expect(api.handleKeyEvent(keyEvent("Tab"))).toBeUndefined();
++    api.handleData("\r");
++    for (const char of "syst") api.handleData(char);
++    fireWriteParsed();
++    await vi.waitFor(() => expect(api.open.value).toBe(true));
++  });
++
++  it("fills the selected history entry with ArrowRight without executing it", async () => {
++    const { api, send } = await showHistorySuggestions();
++    expect(api.handleKeyEvent(keyEvent("ArrowDown"))).toBe(false);
++    expect(api.selectedIndex.value).toBe(1);
++    const right = keyEvent("ArrowRight");
++    expect(api.handleKeyEvent(right)).toBe(false);
++    expect(right.defaultPrevented).toBe(true);
++    expect(send).toHaveBeenCalledExactlyOnceWith("emctl restart containerd");
++    expect(api.open.value).toBe(false);
++    expect(api.handleKeyEvent(keyEvent("ArrowRight"))).toBeUndefined();
++    expect(api.handleKeyEvent(keyEvent("Enter"))).toBeUndefined();
++  });
++
++  it("keeps mouse acceptance and Escape dismissal", async () => {
++    const { api, send } = await showHistorySuggestions();
++    api.accept(1);
++    expect(send).toHaveBeenCalledExactlyOnceWith("emctl restart containerd");
++    const next = await showHistorySuggestions();
++    expect(next.api.handleKeyEvent(keyEvent("Escape"))).toBe(false);
++    next.fireWriteParsed();
++    await Promise.resolve();
++    expect(next.api.open.value).toBe(false);
++    expect(next.send).not.toHaveBeenCalled();
++  });
++
++  it.each(["ctrlKey", "altKey", "metaKey", "shiftKey", "isComposing"])(
++    "preserves modified keys and IME navigation (%s)",
++    async (modifier) => {
++      const { api, send } = await showHistorySuggestions();
++      for (const key of ["Tab", "ArrowRight", "ArrowUp", "ArrowDown", "Escape"]) {
++        const event = keyEvent(key, { [modifier]: true });
++        expect(api.handleKeyEvent(event)).toBeUndefined();
++        expect(event.defaultPrevented).toBe(false);
++      }
++      expect(api.selectedIndex.value).toBe(0);
++      expect(send).not.toHaveBeenCalled();
++    }
++  );
++
++  it.each(["line changes", "cursor moves"])("does not fill stale suggestions after the %s", async (change) => {
++    const { api, line, send } = await showHistorySuggestions();
++    if (change === "line changes") {
++      line.value = "root@host:~# ";
++      line.cursorX = line.value.length;
++    } else {
++      line.cursorX -= 3;
++    }
++    const event = keyEvent("ArrowRight");
++    expect(api.handleKeyEvent(event)).toBeUndefined();
++    expect(event.defaultPrevented).toBe(false);
++    expect(api.open.value).toBe(false);
++    expect(send).not.toHaveBeenCalled();
++  });
++
++  it.each(["Tab", "ArrowRight"])("routes real xterm %s events with suggestions open", async (key) => {
++    const container = document.createElement("div");
++    document.body.append(container);
++    const terminal = new Terminal({ cols: 80, rows: 5 });
++    terminal.open(container);
++    cleanup.push(() => {
++      terminal.dispose();
++      container.remove();
++    });
++    const { api, send } = mountSuggestions(terminal, commandHistory);
++    const shellInput = vi.fn((data: string) => api.handleData(data));
++    terminal.onData(shellInput);
++    terminal.attachCustomKeyEventHandler((event) => api.handleKeyEvent(event) ?? true);
++    for (const char of "syst") api.handleData(char);
++    await new Promise<void>((resolve) => terminal.write("root@host:~# syst", resolve));
++    await vi.waitFor(() => expect(api.suggestions.value[0]?.source).toBe("history"));
++    const keyCode = key === "Tab" ? 9 : 39;
++    for (const type of ["keydown", "keyup"]) {
++      terminal.textarea!.dispatchEvent(
++        new KeyboardEvent(type, { key, code: key, keyCode, bubbles: true, cancelable: true })
++      );
++    }
++    if (key === "Tab") {
++      expect(shellInput).toHaveBeenCalledExactlyOnceWith("\t");
++      terminal.textarea!.dispatchEvent(
++        new KeyboardEvent("keydown", { key, code: key, keyCode, bubbles: true, cancelable: true })
++      );
++      expect(shellInput.mock.calls).toEqual([["\t"], ["\t"]]);
++      expect(send).not.toHaveBeenCalled();
++    } else {
++      expect(shellInput).not.toHaveBeenCalled();
++      expect(send).toHaveBeenCalledExactlyOnceWith("emctl cat containerd");
++    }
++    expect(api.open.value).toBe(false);
+   });
+ });
