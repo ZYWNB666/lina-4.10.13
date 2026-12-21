@@ -317,13 +317,13 @@ export default {
       if (this.cleanedActions.length <= 2) {
         return this.cleanedActions
       }
-      return this.cleanedActions.slice(0, 1)
+      return this.cleanedActions.filter((action, index) => index === 0 || action.keepInline)
     },
     moreActions() {
       if (this.cleanedActions.length <= 2) {
         return []
       }
-      return this.cleanedActions.slice(1)
+      return this.cleanedActions.slice(1).filter((action) => !action.keepInline)
     },
     moreActionIcon() {
       return ACTION_ICON_MAP.more

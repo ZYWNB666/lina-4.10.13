@@ -38,7 +38,7 @@ export default {
       required: true
     },
     customActions: {
-      type: Object,
+      type: [Object, Array],
       default: null
     }
   },
@@ -137,10 +137,9 @@ export default {
     const defaultExtraActions = this.tableConfig.columnsMeta.actions.formatterArgs.extraActions
 
     if (this.customActions) {
-      this.tableConfig.columnsMeta.actions.formatterArgs.extraActions = [
-        ...defaultExtraActions,
+      this.tableConfig.columnsMeta.actions.formatterArgs.extraActions = defaultExtraActions.concat(
         this.customActions
-      ]
+      )
     }
   }
 }
