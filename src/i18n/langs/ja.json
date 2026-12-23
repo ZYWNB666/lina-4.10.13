@@ -1,4 +1,6 @@
 {
+  "RepairDynamicAccount": "動的アカウントの確認と修復",
+  "RepairDynamicAccountConfirm": "{asset} で {user} のログインとホームディレクトリを確認します。有効な権限があり問題を確認した場合に限り、不足しているユーザー、ホームディレクトリ、公開鍵を復元します。既存のパスワードは変更しません。",
   "TemplateCredentialOverrideConfirm": "このアカウントはテンプレートの認証情報を使用しています。追従を解除して認証情報の変更または削除を続行しますか？テンプレートは変更されません。",
   "TemplateCredentialOverride": "追従を解除して続行",
   "Credentials": "認証情報",

@@ -1,4 +1,6 @@
 {
+  "RepairDynamicAccount": "Vérifier et réparer le compte dynamique",
+  "RepairDynamicAccountConfirm": "Vérifier la connexion et le dossier personnel de {user} sur {asset}. Si une autorisation est valide et un problème confirmé, les éléments manquants (utilisateur, dossier ou clé publique) pourront être restaurés. Le mot de passe existant sera conservé.",
   "TemplateCredentialOverrideConfirm": "Ce compte suit les identifiants du modèle. Cesser de le suivre et continuer la modification ou la suppression des identifiants ? Le modèle restera inchangé.",
   "TemplateCredentialOverride": "Cesser de suivre et continuer",
   "Credentials": "Identifiants",

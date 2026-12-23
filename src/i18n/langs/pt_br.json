@@ -1,4 +1,6 @@
 {
+  "RepairDynamicAccount": "Verificar e reparar conta dinâmica",
+  "RepairDynamicAccountConfirm": "Verifique o login e a pasta pessoal de {user} em {asset}. Com autorização válida e um problema confirmado, o usuário, a pasta ou a chave pública ausentes poderão ser restaurados. A senha existente será mantida.",
   "TemplateCredentialOverrideConfirm": "Esta conta segue as credenciais do modelo. Parar de seguir e continuar alterando ou limpando as credenciais? O modelo não será alterado.",
   "TemplateCredentialOverride": "Parar de seguir e continuar",
   "Credentials": "Credenciais",

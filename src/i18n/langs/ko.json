@@ -1,4 +1,6 @@
 {
+  "RepairDynamicAccount": "동적 계정 확인 및 복구",
+  "RepairDynamicAccountConfirm": "{asset}에서 {user}의 로그인과 홈 디렉터리를 확인합니다. 권한이 유효하고 문제가 확인된 경우에만 누락된 사용자, 홈 디렉터리 또는 공개 키를 복구합니다. 기존 비밀번호는 유지됩니다.",
   "TemplateCredentialOverrideConfirm": "이 계정은 템플릿 자격 증명을 따릅니다. 따르기를 해제하고 자격 증명 변경 또는 삭제를 계속하시겠습니까? 템플릿은 변경되지 않습니다.",
   "TemplateCredentialOverride": "따르기 해제 후 계속",
   "Credentials": "자격 증명",

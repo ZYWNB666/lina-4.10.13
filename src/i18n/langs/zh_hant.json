@@ -1,4 +1,6 @@
 {
+  "RepairDynamicAccount": "檢查並修復動態帳號",
+  "RepairDynamicAccountConfirm": "檢查 {user} 在 {asset} 上的登入和家目錄。僅在授權有效且確認異常時，才會視需要補建使用者、家目錄或公鑰。不會重設現有密碼。",
   "TemplateCredentialOverrideConfirm": "此帳號正在跟隨範本憑證。是否解除跟隨並繼續修改或清除憑證？此操作不會修改範本。",
   "TemplateCredentialOverride": "解除跟隨並繼續",
   "Credentials": "憑據",

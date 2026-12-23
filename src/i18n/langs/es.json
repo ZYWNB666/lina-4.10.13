@@ -1,4 +1,6 @@
 {
+  "RepairDynamicAccount": "Comprobar y reparar cuenta dinámica",
+  "RepairDynamicAccountConfirm": "Comprueba el acceso de {user} y su directorio personal en {asset}. Con autorización vigente y un problema confirmado, se podrán restaurar el usuario, el directorio o la clave pública que falten. Se conserva la contraseña existente.",
   "TemplateCredentialOverrideConfirm": "Esta cuenta sigue las credenciales de la plantilla. ¿Dejar de seguirla y continuar modificando o borrando las credenciales? La plantilla no cambiará.",
   "TemplateCredentialOverride": "Dejar de seguir y continuar",
   "Credentials": "Credenciales",

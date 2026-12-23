@@ -1,4 +1,6 @@
 {
+  "RepairDynamicAccount": "检查并修复动态账号",
+  "RepairDynamicAccountConfirm": "检查 {user} 在 {asset} 上的登录和家目录。仅在授权有效且检查确认异常时，才会按需补建用户、家目录或公钥。不会重置已有密码。",
   "NotExecuted": "未执行",
   "CommandRejectedByACL": "命令被 ACL 拦截",
   "TemplateCredentialOverrideConfirm": "该账号正在跟随模板凭据。是否解除跟随并继续修改或清除凭据？此操作不会修改模板。",

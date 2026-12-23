@@ -1,4 +1,6 @@
 {
+  "RepairDynamicAccount": "Kiểm tra và sửa tài khoản động",
+  "RepairDynamicAccountConfirm": "Kiểm tra đăng nhập và thư mục cá nhân của {user} trên {asset}. Khi quyền còn hiệu lực và lỗi đã được xác nhận, hệ thống có thể khôi phục người dùng, thư mục hoặc khóa công khai còn thiếu. Mật khẩu hiện có được giữ nguyên.",
   "TemplateCredentialOverrideConfirm": "Tài khoản này đang theo thông tin xác thực của mẫu. Ngừng theo mẫu và tiếp tục sửa hoặc xóa thông tin xác thực? Mẫu sẽ không thay đổi.",
   "TemplateCredentialOverride": "Ngừng theo mẫu và tiếp tục",
   "Credentials": "Thông tin xác thực",

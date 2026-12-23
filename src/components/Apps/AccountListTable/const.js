@@ -156,6 +156,49 @@ export const accountOtherActions = (vm) => {
       }
     },
     {
+      name: 'RepairDynamicAccount',
+      title: vm.$t('RepairDynamicAccount'),
+      icon: 'fa-solid fa-screwdriver-wrench',
+      can: ({ row }) => {
+        const config = row.asset?.auto_config
+        return (
+          !vm.$store.getters.currentOrgIsRoot &&
+          !isDirectoryServiceAccount(row, vm) &&
+          vm.$hasPerm('accounts.view_account') &&
+          vm.$hasPerm('accounts.verify_account') &&
+          vm.$hasPerm('accounts.push_account') &&
+          row.is_active &&
+          !row.privileged &&
+          !['root', 'administrator'].includes(row.username?.toLowerCase()) &&
+          ['local', 'template'].includes(row.source?.value) &&
+          ['ssh_key', 'password'].includes(row.secret_type?.value) &&
+          config?.ansible_enabled &&
+          config.verify_account_enabled &&
+          config.push_account_enabled &&
+          config.verify_account_method === 'verify_account_posix' &&
+          config.push_account_method === 'push_account_posix'
+        )
+      },
+      callback: async ({ row }) => {
+        try {
+          await vm.$confirm(
+            vm.$t('RepairDynamicAccountConfirm', { user: row.username, asset: row.asset.name }),
+            vm.$t('RepairDynamicAccount'),
+            { type: 'warning', confirmButtonText: vm.$t('RepairDynamicAccount') }
+          )
+          const result = await vm.$axios.post('/api/v1/accounts/accounts/tasks/', {
+            action: 'repair_dynamic',
+            accounts: [row.id]
+          })
+          openTaskPage(result.task)
+        } catch (error) {
+          if (error !== 'cancel' && error !== 'close' && !error?.response) {
+            vm.$message.error(vm.$t('ServerBusyRetry'))
+          }
+        }
+      }
+    },
+    {
       name: 'ClearSecret',
       title: vm.$t('ClearSecret'),
       icon: 'fa-solid fa-eraser',
