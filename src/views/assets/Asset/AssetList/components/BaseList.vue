@@ -38,6 +38,11 @@
       v-model:visible="discoveryDialog.visible"
       :asset="discoveryDialog.asset"
     />
+    <AssetLoginInspection
+      v-if="inspectionAsset"
+      :asset="inspectionAsset"
+      @close="inspectionAsset = null"
+    />
     <AccountCreateUpdate
       v-if="showAddDialog"
       v-model:visible="showAddDialog"
@@ -53,6 +58,7 @@ import AssetBulkUpdateDialog from './AssetBulkUpdateDialog'
 import PlatformDialog from '../components/PlatformDialog'
 import GatewayDialog from '@/components/Apps/GatewayTestDialog'
 import AccountDiscoverDialog from './AccountDiscoverDialog.vue'
+import AssetLoginInspection from '../../AssetLoginInspection.vue'
 import AccountCreateUpdate from '@/components/Apps/AccountListTable/AccountCreateUpdate.vue'
 import { getDefaultConfig } from './const'
 import { getSelectedAssetNodeId } from '@/utils/common/index'
@@ -69,6 +75,7 @@ export default {
     PlatformDialog,
     AccountCreateUpdate,
     AccountDiscoverDialog,
+    AssetLoginInspection,
     AssetBulkUpdateDialog
   },
   props: {
@@ -162,6 +169,7 @@ export default {
       createProps: {},
       showPlatform: false,
       showAddDialog: false,
+      inspectionAsset: null,
       recentPlatforms: recentPlatforms,
       createAction: createAction,
       gatewayPort: 0,

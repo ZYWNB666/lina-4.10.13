@@ -12,6 +12,11 @@
         :header-extra-actions="headerExtraActions"
         :url="iUrl"
       />
+      <AssetLoginInspection
+        v-if="inspectionVisible"
+        :asset="object"
+        @close="inspectionVisible = false"
+      />
       <AccountTemplateDialog
         v-if="templateDialogVisible"
         v-model:visible="templateDialogVisible"
@@ -28,11 +33,14 @@ import { AccountListTable } from '@/components'
 import AccountTemplateDialog from '@/views/assets/Asset/AssetCreateUpdate/components/AccountTemplateDialog'
 import { openTaskPage } from '@/utils/jms/index'
 import TwoCol from '@/layout/components/Page/TwoColPage.vue'
+import AssetLoginInspection from '../AssetLoginInspection.vue'
+import { canInspectLogins } from '../loginInspection'
 
 export default {
   name: 'Detail',
   components: {
     TwoCol,
+    AssetLoginInspection,
     AccountListTable,
     AccountTemplateDialog
   },
@@ -56,8 +64,17 @@ export default {
     return {
       title: this.$t('Test'),
       templateDialogVisible: false,
+      inspectionVisible: false,
       columnsDefault: ['name', 'username', 'connect'],
       headerExtraActions: [
+        {
+          name: 'LoginInspection',
+          title: this.$t('LoginInspection'),
+          has: () => canInspectLogins(this, this.object),
+          callback: () => {
+            this.inspectionVisible = true
+          }
+        },
         {
           name: this.$t('AccountTemplate'),
           title: this.$t('AccountTemplate'),

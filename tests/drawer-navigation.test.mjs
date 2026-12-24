@@ -214,6 +214,7 @@ for (const action of ['create', 'update', 'clone']) {
       PlatformDialog: {},
       GatewayDialog: {},
       AccountDiscoverDialog: {},
+      AssetLoginInspection: {},
       AccountCreateUpdate: {},
       mapState: () => ({}),
       getSelectedAssetNodeId: () => 'selected-node'

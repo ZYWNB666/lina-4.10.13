@@ -10,6 +10,7 @@ import HostInfoFormatter from '@/components/Table/TableFormatters/HostInfoFormat
 import AmountFormatter from '@/components/Table/TableFormatters/AmountFormatter.vue'
 import { connectivityMeta } from '@/components/Apps/AccountListTable/const'
 import { openTaskPage } from '@/utils/jms/index'
+import { canInspectLogins } from '../../loginInspection'
 
 export function getDefaultConfig(vm) {
   const onAction = async (row, action) => {
@@ -243,6 +244,15 @@ export function getDefaultConfig(vm) {
                       openTaskPage(res['task'])
                     })
                 }
+              }
+            },
+            {
+              name: 'LoginInspection',
+              title: vm.$t('LoginInspection'),
+              icon: 'fa-solid fa-stethoscope',
+              has: ({ row }) => canInspectLogins(vm, row),
+              callback: ({ row }) => {
+                vm.inspectionAsset = row
               }
             },
             {
